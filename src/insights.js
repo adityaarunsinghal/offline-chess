@@ -1,0 +1,338 @@
+import { Chess } from 'chess.js';
+import { gamePgn, getStats, replayGame } from './model.js';
+
+const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const periods = [[7, '7 days'], [30, '30 days'], [null, 'All time']];
+const pieceNames = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
+const resultNames = { win: 'Win', draw: 'Draw', loss: 'Loss' };
+const reasonNames = {
+  checkmate: 'Checkmate', resignation: 'Resignation', stalemate: 'Stalemate',
+  repetition: 'Threefold repetition', 'insufficient-material': 'Insufficient material',
+  'fifty-move': 'Fifty-move rule',
+};
+
+function element(tag, className, label) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (label !== undefined) node.textContent = label;
+  return node;
+}
+
+function button(className, label, onClick) {
+  const node = element('button', className, label);
+  node.type = 'button';
+  node.addEventListener('click', onClick);
+  return node;
+}
+
+function countLabel(count, singular, plural = singular + 's') {
+  return count + ' ' + (count === 1 ? singular : plural);
+}
+
+const percent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 });
+
+function gamesInPeriod(games, days, now) {
+  if (days === null) return games;
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  const end = new Date(start);
+  end.setDate(end.getDate() + 1);
+  start.setDate(start.getDate() - days + 1);
+  return games.filter(game => game.endedAt >= start.getTime() && game.endedAt < end.getTime());
+}
+
+function repeatedOpenings(games) {
+  const groups = new Map();
+  for (const game of games) {
+    // White chooses the first move. Black's reply only makes sense alongside White's move.
+    const plies = game.playerColor === 'w' ? 1 : 2;
+    if (game.moves.length < plies) continue;
+    const moves = game.moves.slice(0, plies);
+    const key = moves.join(' ');
+    let group = groups.get(key);
+    if (!group) {
+      group = { moves, color: game.playerColor, total: 0, points: 0 };
+      groups.set(key, group);
+    }
+    group.total++;
+    group.points += game.result === 'win' ? 1 : game.result === 'draw' ? 0.5 : 0;
+  }
+  return [...groups.values()]
+    .filter(group => group.total >= 2)
+    .sort((a, b) => b.total - a.total || a.moves.join(' ').localeCompare(b.moves.join(' ')))
+    .slice(0, 3)
+    .map(group => ({
+      line: '1. ' + replayGame(group).history().join(' '),
+      color: group.color, total: group.total, scoreRate: group.points / group.total,
+    }));
+}
+
+export function summarizeActivity(games, days = 7, now = Date.now()) {
+  const selected = gamesInPeriod(games, days, now);
+  const { total, wins, draws, losses, scoreRate } = getStats({ games: selected });
+  const activeDates = new Set();
+  const weekdayCounts = weekdays.map(() => 0);
+  for (const game of selected) {
+    const finish = new Date(game.endedAt);
+    activeDates.add(finish.toDateString());
+    weekdayCounts[(finish.getDay() + 6) % 7]++;
+  }
+  return {
+    total, wins, draws, losses, scoreRate, activeDays: activeDates.size,
+    weekdayCounts, openings: repeatedOpenings(selected),
+  };
+}
+
+function resultSection(stats) {
+  const section = element('section', 'pc-activity-results');
+  const metrics = element('dl', 'pc-activity-metrics');
+  for (const [label, value] of [['Games', stats.total], ['Active days', stats.activeDays], ['Score', percent.format(stats.scoreRate)]]) {
+    const metric = element('div');
+    metric.append(element('dt', null, label), element('dd', null, value));
+    metrics.append(metric);
+  }
+  const bar = element('div', 'pc-result-bar');
+  bar.setAttribute('aria-hidden', 'true');
+  const legend = element('p', 'pc-result-legend');
+  for (const [kind, count] of [['win', stats.wins], ['draw', stats.draws], ['loss', stats.losses]]) {
+    if (count) {
+      const segment = element('span', 'pc-result-' + kind);
+      segment.style.flexGrow = count;
+      bar.append(segment);
+    }
+    legend.append(element('span', 'pc-result-' + kind, countLabel(count, kind, kind === 'loss' ? 'losses' : kind + 's')));
+  }
+  section.append(metrics, bar, legend, element('p', 'pc-insights-note', 'Score counts one point for a win and half for a draw, divided by games played.'));
+  return section;
+}
+
+function weekdaySection(counts) {
+  const section = element('section', 'pc-activity-section');
+  const chart = element('ul', 'pc-weekdays');
+  const max = Math.max(...counts);
+  weekdays.forEach((day, index) => {
+    const count = counts[index];
+    const item = element('li');
+    item.setAttribute('aria-label', day + ', ' + countLabel(count, 'game'));
+    const well = element('div', 'pc-weekday-well');
+    const bar = element('span', 'pc-weekday-bar');
+    bar.style.height = (count / max * 100) + '%';
+    well.append(bar);
+    item.append(element('span', 'pc-weekday-count', count), well, element('span', null, day.slice(0, 3)));
+    chart.append(item);
+  });
+  section.append(element('h3', 'pc-insights-heading', 'Games by weekday'), chart);
+  return section;
+}
+
+function openingSection(openings) {
+  const section = element('section', 'pc-activity-section');
+  section.append(element('h3', 'pc-insights-heading', 'Frequent openings'),
+    element('p', 'pc-insights-note', 'Your most-played first moves and replies, each seen in at least two games.'));
+  const list = element('ul', 'pc-opening-list');
+  for (const opening of openings) {
+    const row = element('li');
+    const line = element('div');
+    line.append(element('strong', null, opening.line), element('small', null, 'As ' + (opening.color === 'w' ? 'White' : 'Black')));
+    const games = element('div', 'pc-opening-score');
+    games.append(element('strong', null, percent.format(opening.scoreRate) + ' score'), element('small', null, countLabel(opening.total, 'game')));
+    row.append(line, games);
+    list.append(row);
+  }
+  section.append(list);
+  return section;
+}
+
+export function renderActivity(container, state) {
+  const root = element('div', 'pc-insights pc-activity');
+  const picker = element('div', 'pc-period-picker');
+  picker.setAttribute('role', 'group');
+  picker.setAttribute('aria-label', 'Activity period');
+  const content = element('div', 'pc-activity-content');
+  let selectedDays = 7;
+  function show(days) {
+    selectedDays = days;
+    const stats = summarizeActivity(state.games, days);
+    controls.forEach(([value, control]) => control.setAttribute('aria-pressed', String(value === days)));
+    if (!stats.total) {
+      const empty = element('div', 'pc-activity-empty');
+      const anyGames = state.games.length > 0;
+      empty.append(element('h3', 'pc-insights-heading', anyGames ? 'No games in this period' : 'No completed games yet'),
+        element('p', 'pc-insights-note', anyGames ? 'Choose a longer period to see earlier games.' : 'Finish a game to see your results here.'));
+      content.replaceChildren(empty);
+      return;
+    }
+    content.replaceChildren(resultSection(stats), weekdaySection(stats.weekdayCounts));
+    if (stats.openings.length) content.append(openingSection(stats.openings));
+  }
+  const controls = periods.map(([days, label]) => {
+    const control = button('pc-period-control', label, () => show(days));
+    picker.append(control);
+    return [days, control];
+  });
+  root.append(picker, element('p', 'pc-insights-note pc-period-scope', 'Completed practice games, grouped by local finish date.'), content);
+  container.replaceChildren(root);
+  show(selectedDays);
+  return nextState => {
+    state = nextState;
+    show(selectedDays);
+  };
+}
+
+function turnLabel(color) {
+  return color === 'w' ? 'White' : 'Black';
+}
+
+function moveLabel(index, move) {
+  return Math.floor(index / 2 + 1) + (move.color === 'w' ? '. ' : '… ') + move.san;
+}
+
+function paintBoard(board, position, move, playerColor, description, pieceUrl) {
+  const rows = position.board();
+  const squares = [];
+  const pieceList = { w: [], b: [] };
+  for (let row = 0; row < 8; row++) {
+    for (let column = 0; column < 8; column++) {
+      const r = playerColor === 'w' ? row : 7 - row;
+      const c = playerColor === 'w' ? column : 7 - column;
+      const square = String.fromCharCode(97 + c) + (8 - r);
+      const cell = element('span', 'pc-replay-square ' + ((r + c) % 2 ? 'pc-dark-square' : 'pc-light-square'));
+      cell.dataset.square = square;
+      if (square === move?.from || square === move?.to) cell.classList.add('pc-last-move');
+      const piece = rows[r][c];
+      if (piece) {
+        const img = element('img', 'pc-replay-piece');
+        img.src = pieceUrl(piece.color, piece.type);
+        img.alt = '';
+        img.draggable = false;
+        cell.append(img);
+        pieceList[piece.color].push(pieceNames[piece.type] + ' ' + square);
+      }
+      if (column === 0) cell.append(element('span', 'pc-rank', square[1]));
+      if (row === 7) cell.append(element('span', 'pc-file', square[0]));
+      squares.push(cell);
+    }
+  }
+  board.replaceChildren(...squares);
+  board.setAttribute('aria-label', description + '. White pieces: ' + pieceList.w.join(', ') + '. Black pieces: ' + pieceList.b.join(', ') + '.');
+}
+
+function exportPgn(record, control, status) {
+  const filename = 'pocket-chess-' + record.id + '.pgn';
+  const type = 'application/x-chess-pgn';
+  let onNativeResult;
+  try {
+    const text = gamePgn(record) + '\n';
+    if (window.PocketChessAndroid?.saveFile) {
+      onNativeResult = event => {
+        control.disabled = false;
+        const result = event.detail?.status;
+        status.textContent = result === 'saved' ? 'PGN saved.' : result === 'cancelled' ? 'Save cancelled.' : 'Could not save the PGN. Try again.';
+      };
+      window.addEventListener('pocketchess-export', onNativeResult, { once: true });
+      control.disabled = true;
+      status.textContent = 'Choose where to save your PGN.';
+      window.PocketChessAndroid.saveFile(filename, type, text);
+      return;
+    }
+    const url = URL.createObjectURL(new Blob([text], { type }));
+    const link = element('a');
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    status.textContent = 'PGN download started.';
+  } catch {
+    if (onNativeResult) window.removeEventListener('pocketchess-export', onNativeResult);
+    control.disabled = false;
+    status.textContent = 'Could not export the PGN. Try again.';
+  }
+}
+
+function classicPiece(color, type) {
+  return import.meta.env.BASE_URL + 'pieces/classic/' + color + type + '.svg';
+}
+
+export function renderReplay(container, record, pieceUrl = classicPiece) {
+  const finalPosition = replayGame(record);
+  const moves = finalPosition.history({ verbose: true });
+  const startingFen = moves[0]?.before ?? finalPosition.fen();
+  const root = element('div', 'pc-insights pc-replay');
+  const outcome = resultNames[record.result] + ' · ' + reasonNames[record.reason];
+  const intro = element('p', 'pc-insights-note pc-replay-intro', outcome + ' · ' + turnLabel(record.playerColor) + ' against ' + record.level.name);
+  const board = element('div', 'pc-replay-board');
+  board.setAttribute('role', 'img');
+  board.setAttribute('aria-description', 'Use the left and right arrow keys to step through the game.');
+  board.tabIndex = 0;
+  const positionLabel = element('div', 'pc-replay-caption');
+  positionLabel.setAttribute('aria-live', 'polite');
+  const controls = element('div', 'pc-replay-controls');
+  let current = 0;
+  const start = button('pc-step-control', 'Start', () => seek(0));
+  const prev = button('pc-step-control', 'Previous', () => seek(current - 1));
+  const next = button('pc-step-control', 'Next', () => seek(current + 1));
+  const end = button('pc-step-control', 'End', () => seek(moves.length));
+  controls.append(start, prev, next, end);
+
+  const notation = element('div', 'pc-notation');
+  notation.setAttribute('role', 'group');
+  notation.setAttribute('aria-label', 'Move list');
+  const moveButtons = [];
+  let pair;
+  moves.forEach((move, index) => {
+    if (index % 2 === 0) {
+      pair = element('div', 'pc-move-pair');
+      pair.append(element('span', 'pc-move-number', String(index / 2 + 1) + '.'));
+      notation.append(pair);
+    }
+    const step = button('pc-move-choice', move.san, () => seek(index + 1));
+    step.setAttribute('aria-label', turnLabel(move.color) + ', move ' + Math.floor(index / 2 + 1) + ', ' + move.san);
+    moveButtons.push(step);
+    pair.append(step);
+  });
+  function seek(ply) {
+    if (ply < 0 || ply > moves.length) return;
+    moveButtons[current - 1]?.removeAttribute('aria-current');
+    current = ply;
+    const move = moves[ply - 1];
+    const position = new Chess(move?.after ?? startingFen);
+    const title = move ? moveLabel(ply - 1, move) : 'Starting position';
+    paintBoard(board, position, move, record.playerColor, title, pieceUrl);
+    const turn = ply === moves.length ? 'Final position' : turnLabel(position.turn()) + ' to move';
+    positionLabel.replaceChildren(element('strong', null, title), element('span', null, turn));
+    start.disabled = prev.disabled = ply === 0;
+    next.disabled = end.disabled = ply === moves.length;
+    const step = moveButtons[ply - 1];
+    if (step) {
+      step.setAttribute('aria-current', 'step');
+      // Scroll only the notation. The board and transport stay in view.
+      const rowTop = step.parentElement.offsetTop;
+      const rowBottom = rowTop + step.parentElement.offsetHeight;
+      if (rowTop < notation.scrollTop) notation.scrollTop = rowTop;
+      else if (rowBottom > notation.scrollTop + notation.clientHeight) notation.scrollTop = rowBottom - notation.clientHeight;
+    } else {
+      notation.scrollTop = 0;
+    }
+  }
+  root.addEventListener('keydown', event => {
+    if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const focusOnNotation = notation.contains(document.activeElement);
+    seek(current + (event.key === 'ArrowRight' ? 1 : -1));
+    if (focusOnNotation) (moveButtons[current - 1] ?? board).focus({ preventScroll: true });
+  });
+  const downloadStatus = element('span', 'pc-insights-note pc-export-status');
+  downloadStatus.setAttribute('role', 'status');
+  const download = button('pc-pgn-control', 'Export PGN', () => exportPgn(record, download, downloadStatus));
+  const footer = element('div', 'pc-replay-footer');
+  footer.append(download, downloadStatus);
+  root.append(intro, board, positionLabel, controls);
+  if (moves.length) root.append(notation);
+  else root.append(element('p', 'pc-insights-note', 'This game ended before the first move.'));
+  root.append(footer);
+  container.replaceChildren(root);
+  seek(0);
+}

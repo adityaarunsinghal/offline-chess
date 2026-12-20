@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#183f35">
+  <meta name="description" content="A chessboard, four computer opponents and your personal game record. Play on your device, online or offline.">
+  <title>Pocket Chess</title>
+  <link rel="manifest" href="%BASE_URL%manifest.webmanifest">
+  <link rel="icon" type="image/png" href="%BASE_URL%icons/icon-192.png">
+  <link rel="apple-touch-icon" href="%BASE_URL%icons/icon-192.png">
+</head>
+<body>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <a class="brand" href="#board" aria-label="Pocket Chess board"><span class="brand-tile" aria-hidden="true"></span>Pocket Chess</a>
+      <nav aria-label="Main navigation" class="tabs">
+        <a id="board-tab" href="#board">Board</a><a id="stats-tab" href="#stats">Stats</a>
+      </nav>
+      <button id="app-menu" class="icon-button" title="App options" aria-label="App options"></button>
+    </div>
+  </header>
+  <div id="storage-warning" class="storage-warning" role="alert" hidden></div>
+  <main>
+    <div id="loading" class="loading" role="status">Opening your board…</div>
+    <section id="play" class="play" aria-label="Play chess" hidden>
+      <div class="table">
+        <div id="top-seat" class="seat"></div>
+        <div class="frame">
+          <div id="ranks" class="ranks" aria-hidden="true"></div>
+          <div id="board" class="board" role="group" aria-label="Chessboard. Use arrow keys to move between squares."></div>
+          <div id="files" class="files" aria-hidden="true"></div>
+        </div>
+        <div id="bottom-seat" class="seat"></div>
+      </div>
+      <div class="match-panel">
+        <div class="match-header">
+          <div id="move-number" class="kicker"></div>
+          <h1 id="match-title" aria-live="polite"></h1>
+          <p id="match-guidance"></p>
+          <button id="retry-bot" class="button small" hidden>Retry opponent move</button>
+        </div>
+        <div class="match-actions">
+          <button id="new-game" class="button primary">New game</button>
+          <button id="game-options" class="button secondary">Game options</button>
+        </div>
+        <section class="scoresheet">
+          <div class="section-head"><h2>Score sheet</h2><span id="ply-count"></span></div>
+          <div id="moves"></div>
+        </section>
+      </div>
+    </section>
+    <section id="stats" class="stats" aria-label="Personal statistics" hidden></section>
+  </main>
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <div class="dialog-head"><h2 id="dialog-title"></h2><button id="close-dialog" class="icon-button" aria-label="Close dialog"></button></div>
+    <div id="dialog-body"></div>
+  </dialog>
+  <div id="notice" class="notice" role="status" hidden></div>
+  <input id="backup-file" type="file" accept="application/json,.json" hidden>
+  <script type="module" src="/src/ui.js"></script>
+</body>
+</html>

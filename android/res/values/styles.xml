@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="launcher_background">#173C34</color>
+    <style name="ChessTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#173C34</item>
+        <item name="android:navigationBarColor">#122722</item>
+        <item name="android:windowBackground">#173C34</item>
+        <item name="android:colorAccent">#88C7A3</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>
