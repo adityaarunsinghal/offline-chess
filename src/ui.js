@@ -215,26 +215,39 @@ function setSelection(square) {
   destinations = square ? position.moves({ square, verbose: true }) : [];
 }
 
+// 'kingside' or 'queenside' for a castling move, '' for any other.
+const castleSide = move => move.flags.includes('k') ? 'kingside' : move.flags.includes('q') ? 'queenside' : '';
+
 function drawBoard() {
   const lastMove = game?.moves.at(-1);
   const lastFrom = lastMove?.slice(0, 2);
   const lastTo = lastMove?.slice(2, 4);
   const inCheck = position.isCheck();
+  // While you may castle this turn, your king's square carries a small ring until you choose
+  // the king. The squares it castles to then wear the ring themselves.
+  const yourTurn = Boolean(game) && !game.result && position.turn() === game.playerColor;
+  const castleFrom = yourTurn ? position.moves({ verbose: true }).find(castleSide)?.from : null;
   for (const [square, cell] of squares) {
     const piece = position.get(square);
     const dark = (square.charCodeAt(0) - 97 + Number(square[1])) % 2 === 1;
-    const isTarget = destinations.some(move => move.to === square);
+    const target = destinations.find(move => move.to === square);
+    const isTarget = Boolean(target);
+    const castle = target ? castleSide(target) : '';
+    const canCastle = square === castleFrom && square !== selected;
     const classes = ['square'];
     if (dark) classes.push('dark');
     if (square === lastFrom || square === lastTo) classes.push('last');
     if (square === selected) classes.push('selected');
     if (isTarget) classes.push('legal');
     if (isTarget && piece) classes.push('capture');
+    if (castle) classes.push('castle');
+    if (canCastle) classes.push('can-castle');
     const checked = inCheck && piece?.type === 'k' && piece.color === position.turn();
     if (checked) classes.push('checked');
     cell.className = classes.join(' ');
     const role = piece ? colorName(piece.color) + ' ' + pieceNames[piece.type] : 'empty';
-    cell.setAttribute('aria-label', [square, role, checked && 'in check', isTarget && 'legal move'].filter(Boolean).join(', '));
+    cell.setAttribute('aria-label', [square, role, checked && 'in check', canCastle && 'can castle',
+      isTarget && 'legal move', castle && 'castles ' + castle].filter(Boolean).join(', '));
     cell.setAttribute('aria-pressed', String(square === selected));
     cell.tabIndex = square === focusSquare ? 0 : -1;
     const symbol = piece ? piece.color + piece.type : '';
@@ -309,8 +322,10 @@ function renderStatus() {
     } else {
       title = position.isCheck() ? 'You’re in check' : 'Your move';
       const reply = game.moves.length ? game.level.name + ' played ' + position.history().at(-1) + '.' : '';
+      const castles = destinations.filter(castleSide).length;
       if (selected) guidance = destinations.length
         ? 'Choose a highlighted square for your ' + pieceNames[position.get(selected).type] + '.'
+          + (castles > 1 ? ' The ringed squares castle.' : castles ? ' The ringed square castles.' : '')
         : 'This piece has no legal moves. Choose another.';
       else if (position.isCheck()) guidance = 'Move the king, block the check, or capture the attacker.';
       else guidance = reply || 'Tap a piece, then tap a highlighted square.';
