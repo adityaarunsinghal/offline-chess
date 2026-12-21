@@ -368,3 +368,24 @@ test('a game resigned before any move still separates its PGN tags from the resu
   await store.playMove(store.state.active.id, 0, 'e2e4');
   assert.match(gamePgn(store.state.active), /\[Result "\*"\]\n\n1\. e4 \*$/);
 });
+
+test('a backup exported by the Pocket Chess 1.2.0 Android app imports with its record intact', async () => {
+  // Saved through Android's document picker by the signed 1.2.0 release on an emulator:
+  // a mate against Beginner, a resignation against Casual and a Club game left in progress.
+  const { readFile } = await import('node:fs/promises');
+  const text = await readFile(new URL('./fixtures/pocket-chess-1.2.0-backup.json', import.meta.url), 'utf8');
+  const backup = validateBackup(text);
+  assert.deepEqual(backup.games.map(game => [game.level.id, game.playerColor, game.result, game.reason]), [
+    ['beginner', 'w', 'win', 'checkmate'],
+    ['casual', 'b', 'loss', 'resignation'],
+  ]);
+  assert.deepEqual(backup.active.moves, ['d2d4', 'e7e6', 'g1f3', 'b8c6']);
+  assert.equal(backup.active.level.id, 'club');
+
+  // The figures Pocket Chess itself showed before the export.
+  const stats = getStats(backup);
+  assert.deepEqual([stats.total, stats.wins, stats.draws, stats.losses], [2, 1, 0, 1]);
+  assert.deepEqual(stats.ratingHistory.map(entry => entry.rating), [1201, 1144]);
+  assert.equal(stats.rating, 1144);
+  assert.equal(stats.peakRating, 1201);
+});

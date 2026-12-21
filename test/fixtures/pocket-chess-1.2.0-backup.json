@@ -1,0 +1,62 @@
+{
+  "format": "pocket-chess",
+  "version": 1,
+  "active": {
+    "id": "0a880616-87f9-47b4-b3e9-5e24dc7e61e6",
+    "playerColor": "w",
+    "level": {
+      "id": "club",
+      "name": "Club",
+      "rating": 1250
+    },
+    "startedAt": 1797855696078,
+    "moves": [
+      "d2d4",
+      "e7e6",
+      "g1f3",
+      "b8c6"
+    ]
+  },
+  "games": [
+    {
+      "id": "f565a30e-0ccb-4fe2-b5d2-67910cc7e7f3",
+      "playerColor": "w",
+      "level": {
+        "id": "beginner",
+        "name": "Beginner",
+        "rating": 450
+      },
+      "startedAt": 1797855572128,
+      "moves": [
+        "e2e4",
+        "c7c6",
+        "f1c4",
+        "e7e5",
+        "d1h5",
+        "f8e7",
+        "h5f7"
+      ],
+      "result": "win",
+      "reason": "checkmate",
+      "endedAt": 1797855632053
+    },
+    {
+      "id": "3f287999-4817-4f95-9e35-99a9d779968a",
+      "playerColor": "b",
+      "level": {
+        "id": "casual",
+        "name": "Casual",
+        "rating": 850
+      },
+      "startedAt": 1797855654747,
+      "moves": [
+        "h2h4",
+        "e7e5",
+        "e2e3"
+      ],
+      "result": "loss",
+      "reason": "resignation",
+      "endedAt": 1797855675641
+    }
+  ]
+}
