@@ -299,6 +299,9 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
   const start = button('pc-step-control', 'Start', () => seek(0));
   const prev = button('pc-step-control', 'Previous', () => seek(current - 1));
   const next = button('pc-step-control', 'Next', () => seek(current + 1));
+  // Review opens on Next whether or not the analysis has found a miss yet. Without this the
+  // first enabled control is Next miss once one is known, so the starting point depended on timing.
+  next.autofocus = true;
   const end = button('pc-step-control', 'End', () => seek(moves.length));
   controls.append(start, prev, next, end);
 
