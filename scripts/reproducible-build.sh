@@ -21,7 +21,13 @@ if command -v git >/dev/null 2>&1 && git -C "$root" rev-parse HEAD >/dev/null 2>
   echo "Source: commit $(git -C "$root" rev-parse HEAD), $state"
 fi
 
+# The build never reads .local/, which holds the signing key on a release machine. Hide it from
+# the container, which downloads packages from the network.
+hide=
+[ ! -d "$root/.local" ] || hide="--tmpfs /src/.local"
+
 docker build --platform linux/amd64 -t "$image" "$root/scripts/reproducible"
+# shellcheck disable=SC2086
 docker run --rm --platform linux/amd64 --user "$(id -u):$(id -g)" \
-  -v "$root":/src:ro -v "$out":/out "$image" sh /src/scripts/reproducible/build.sh /out
+  -v "$root":/src:ro $hide -v "$out":/out "$image" sh /src/scripts/reproducible/build.sh /out
 echo "Written to $out"

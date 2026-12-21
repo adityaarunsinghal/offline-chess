@@ -6,7 +6,7 @@ Offline Chess does not collect, transmit or share any personal data.
 
 ## What stays on your device
 
-The app stores your games, moves, practice rating, settings and cached move analysis in its own private storage on your device. Nothing identifies you: exported games name the human side "Player".
+The app stores your games, moves, practice rating, settings and cached move analysis in its own private storage on your device. Nothing identifies you: exported games name the human side "Player". By default it keeps the moves of your 50 most recent finished games and a summary of older ones. You can change this in Settings under Saved games.
 
 ## No network access
 

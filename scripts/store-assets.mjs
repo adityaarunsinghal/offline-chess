@@ -37,7 +37,8 @@ const browser = await chromium.launch();
 try {
   // 360 x 720 CSS pixels at 2x gives 720 x 1440: inside the stores' size limits and their 2:1 shape limit.
   // Light whatever this machine is set to: the sixth screenshot chooses Dark in Settings itself.
-  const phone = { viewport: { width: 360, height: 720 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, colorScheme: 'light' };
+  // Dates in the screenshots are in UTC, so they do not depend on where the script runs.
+  const phone = { viewport: { width: 360, height: 720 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, colorScheme: 'light', timezoneId: 'UTC' };
 
   async function open(active) {
     const context = await browser.newContext(phone);

@@ -23,6 +23,10 @@ fi
 
 echo "Preparing the build container. The first run downloads the toolchain and takes a few minutes."
 docker build --quiet --platform linux/amd64 -t "$image" "$root/scripts/reproducible" >/dev/null
+# The check never reads .local/, which holds the signing key on a release machine.
+hide=
+[ ! -d "$root/.local" ] || hide="--tmpfs /src/.local"
+# shellcheck disable=SC2086
 docker run --rm --platform linux/amd64 --user "$(id -u):$(id -g)" \
-  -v "$root":/src:ro -v "$apk":/in/signed.apk:ro "$image" \
+  -v "$root":/src:ro $hide -v "$apk":/in/signed.apk:ro "$image" \
   sh /src/scripts/reproducible/verify.sh /in/signed.apk "$(basename -- "$1")"

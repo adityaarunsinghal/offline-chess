@@ -1,0 +1,6 @@
+• Dark theme: Settings → Appearance, or follow your device
+• Rings mark the squares your king can castle to
+• Choose a promotion piece on the board, where the pawn arrives
+• Saved games: keep moves for your newest 50 games, more, or all. Older games stay as summaries, so your rating and trends do not change
+• Bots reply after one second and moves animate at Normal speed, unless you chose otherwise
+• Ready for Android 16; the APK can now be rebuilt and verified from source

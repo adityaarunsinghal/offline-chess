@@ -3,9 +3,10 @@ Offline Chess is a complete chess game that works without an internet connection
 Play
 • Four bots, from Beginner to Expert, as White or Black
 • Legal-move hints, castling, en passant, promotion and every draw rule
+• Rings mark the squares your king can castle to, and a pawn chooses its new piece on the board
 • Undo your last move together with the bot's reply
 • Adjustable bot reply time and piece animation speed
-• Two piece sets
+• Two piece sets, in a light or a dark theme
 • Close the app at any moment and come back to the same position
 
 Improve
@@ -18,7 +19,7 @@ Improve
 Your games stay on your device
 • No ads, no in-app purchases, no accounts and no tracking
 • The app requests no Android permissions, so it cannot connect to the internet
-• Games are stored only on your device
+• Games are stored only on your device, and you choose how many keep their moves
 • Export a backup file, or a PGN of any game, whenever you like
 
 Offline Chess is free software under the GNU General Public License, version 3 or later. The source code is at https://github.com/adityaarunsinghal/offline-chess
