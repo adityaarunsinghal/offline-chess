@@ -9,10 +9,12 @@ import { createQualityStore } from './quality-store.js';
 import { renderQualitySummary } from './quality-view.js';
 import { renderTrends } from './trends.js';
 import { animateMove, stopBoardMotion } from './motion.js';
+import { createGameEnd } from './game-end.js';
 import './style.css';
 import './insights.css';
 import './quality.css';
 import './trends.css';
+import './game-end.css';
 
 const el = id => document.getElementById(id);
 const board = el('board');
@@ -111,6 +113,8 @@ function openDialog(title, kind, html = '', wide = false) {
   }
   el('dialog-title').textContent = title;
   dialog.classList.toggle('wide', wide);
+  dialog.dataset.kind = kind;
+  dialog.removeAttribute('aria-describedby');
   dialogBody.innerHTML = html;
   dialog.scrollTop = 0;
   if (!dialog.open) dialog.showModal();
@@ -356,6 +360,7 @@ async function considerBot() {
         dialog.open || document.hidden || route() !== 'board') return;
     botToken = null;
     await playBoardMove(active.id, active.moves.length, move, revision);
+    gameEnd.show(active.id);
   } catch (error) {
     if (token.signal.aborted || error.name === 'AbortError' || store.state.revision !== revision) return;
     botError = 'Your position is saved. Try the opponent’s move again.';
@@ -394,9 +399,11 @@ async function movePiece(move, expectedRevision) {
   if (saving || !game) return;
   saving = true;
   updateUndoControl();
+  const id = game.id;
   try {
-    await playBoardMove(game.id, game.moves.length, move, expectedRevision);
+    await playBoardMove(id, game.moves.length, move, expectedRevision);
     if (dialog.open) dialog.close();
+    gameEnd.show(id);
   } catch (error) {
     if (dialog.open) dialogError(error.message);
     else showNotice(error.message);
@@ -521,7 +528,11 @@ function gameOptions() {
   };
   if (active) {
     const revision = store.state.revision;
-    el('resign').onclick = () => confirmation('Resign this game?', 'Your game against ' + active.level.name + ' will count as a loss and update your practice rating.', 'Resign game', () => store.resign(active.id, active.moves.length, revision), true);
+    el('resign').onclick = () => confirmation('Resign this game?', 'Your game against ' + active.level.name + ' will count as a loss and update your practice rating.', 'Resign game', async () => {
+      await store.resign(active.id, active.moves.length, revision);
+      dialog.close();
+      gameEnd.show(active.id);
+    }, true);
   }
 }
 
@@ -611,18 +622,40 @@ function renderStats() {
   };
   updateStatsQuality = renderQualitySummary(el('stats-quality'), quality);
   for (const button of el('stats').querySelectorAll('[data-review]')) {
-    button.onclick = () => {
-      const record = state.games[Number(button.dataset.review)];
-      quality.prioritize(record);
-      openDialog('Game review', 'replay', '', true);
-      updateReplayQuality = renderReplay(dialogBody, record, pieceUrl, quality);
-    };
+    button.onclick = () => reviewGame(state.games[Number(button.dataset.review)]);
   }
   if (el('prev-history')) el('prev-history').onclick = () => { archivePage--; renderStats(); };
   if (el('next-history')) el('next-history').onclick = () => { archivePage++; renderStats(); };
   el('export-backup').onclick = exportBackup;
   el('import-backup').onclick = () => el('backup-file').click();
 }
+
+function reviewGame(record) {
+  quality.prioritize(record);
+  openDialog('Game review', 'replay', '', true);
+  updateReplayQuality = renderReplay(dialogBody, record, pieceUrl, quality);
+}
+
+// Game review and its move analysis live on Stats. Open the finished game there.
+function reviewFromBoard({ id }) {
+  const open = () => {
+    const record = store.state.games.find(saved => saved.id === id);
+    if (record && route() === 'stats') reviewGame(record);
+  };
+  if (route() === 'stats') open();
+  else {
+    window.addEventListener('hashchange', open, { once: true });
+    location.hash = 'stats';
+  }
+}
+
+const gameEnd = createGameEnd({
+  board, dialog, dialogBody, heading: el('match-title'), openDialog,
+  getState: () => store.state,
+  canShow: () => route() === 'board' && !dialog.open,
+  onNewGame: newGameDialog,
+  onReview: reviewFromBoard,
+});
 
 function exportBackup() {
   const filename = 'offline-chess-' + new Date().toISOString().slice(0,10) + '.json';

@@ -7,6 +7,18 @@ export function stopBoardMotion(board) {
   for (const effect of activeMoves.get(board) ?? []) effect.stop();
 }
 
+/**
+ * Let stopBoardMotion() end a board effect that another module animates. `stop` runs once,
+ * whether the board stops it or the owner calls the returned function.
+ */
+export function trackBoardEffect(board, stop) {
+  const effects = activeMoves.get(board) ?? new Set();
+  activeMoves.set(board, effects);
+  const effect = { touched: new Set(), stop: () => { if (effects.delete(effect)) stop(); } };
+  effects.add(effect);
+  return effect.stop;
+}
+
 /** Animate a confirmed chess.js Move over the board's already-rendered destination position. */
 export function animateMove(board, move, pieceUrl, backwards = false) {
   const duration = getMoveAnimationMs();

@@ -1,0 +1,89 @@
+/* The result modal stays small and sits away from the board so the final position shows. */
+dialog[data-kind="game-end"] {
+  width: min(94vw, 372px);
+  margin-bottom: max(10px, env(safe-area-inset-bottom));
+}
+dialog[data-kind="game-end"]::backdrop { background: #0d1b3057; }
+dialog[data-kind="game-end"].pc-end-settling { pointer-events: none; }
+/* The band repeats the board's own colors: amber for a move that landed, vermilion for check. */
+dialog[data-kind="game-end"] .dialog-head { box-shadow: inset 0 -4px 0 var(--board-dark); }
+dialog[data-kind="game-end"]:has([data-result="win"]) .dialog-head { box-shadow: inset 0 -4px 0 var(--last-light); }
+dialog[data-kind="game-end"]:has([data-result="loss"]) .dialog-head { box-shadow: inset 0 -4px 0 #e78068; }
+dialog[data-kind="game-end"] #dialog-body { padding-block: 13px 15px; }
+
+.pc-end { font-variant-numeric: tabular-nums; }
+.pc-end-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.pc-end-reason { color: var(--muted); font-size: .88rem; line-height: 1.4; overflow-wrap: anywhere; }
+.pc-end-rating { margin-top: 7px; }
+.pc-end-figures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 9px;
+  font: 700 2.15rem/1.05 var(--display);
+}
+.pc-end-before { color: var(--muted); }
+.pc-end-arrow { flex: none; width: .58em; height: .39em; color: var(--muted); }
+.pc-end-delta {
+  margin-left: 3px;
+  padding: 2px 7px 3px;
+  font-size: 1.5rem;
+  line-height: 1;
+  color: var(--muted);
+  background: var(--wash);
+}
+.pc-end-delta[data-trend="up"] { color: var(--cobalt-dark); background: var(--blue-wash); }
+.pc-end-delta[data-trend="down"] { color: #9d321f; background: #fbe6df; }
+.pc-end-caption { margin-top: 3px; color: var(--muted); font-size: .8rem; line-height: 1.35; }
+.pc-end-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 11px 0 0;
+  border-top: 2px solid var(--ink);
+}
+.pc-end-stats > div { min-width: 0; padding: 6px 0 5px; border-bottom: 1px solid var(--line); }
+.pc-end-stats > div:nth-child(even) { padding-left: 11px; border-left: 1px solid var(--line); }
+.pc-end-stats dt {
+  color: var(--muted);
+  font-size: .7rem;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: .065em;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+.pc-end-stats dd { margin: 0; font: 700 1.55rem/1.12 var(--display); overflow-wrap: anywhere; }
+.pc-end-stats small { color: var(--muted); font: 600 .76rem/1 'DM Sans', system-ui, sans-serif; }
+.pc-end .dialog-actions { margin-top: 14px; flex-wrap: nowrap; }
+.pc-end .dialog-actions .button { min-width: 0; padding-inline: 8px; }
+
+/* Beside the board wherever the score sheet has its own column. */
+@media (min-width: 776px) {
+  dialog[data-kind="game-end"] {
+    width: min(372px, max(300px, 30vw));
+    margin: auto max(22px, calc(50vw - 560px)) auto auto;
+  }
+}
+@media (orientation: landscape) and (max-height: 535px) and (min-width: 540px) {
+  dialog[data-kind="game-end"] {
+    width: min(46vw, 372px);
+    margin: auto max(14px, env(safe-area-inset-right)) auto auto;
+  }
+}
+/* Short screens tighten the sheet so more of the board shows above or beside it. */
+@media (max-height: 600px) {
+  dialog[data-kind="game-end"] #dialog-body { padding-block: 9px 11px; }
+  .pc-end-rating { margin-top: 4px; }
+  .pc-end-figures { font-size: 1.85rem; }
+  .pc-end-stats { margin-top: 7px; }
+  .pc-end-stats > div { padding-block: 3px; }
+  .pc-end-stats dd { font-size: 1.35rem; }
+  .pc-end .dialog-actions { margin-top: 9px; }
+}
