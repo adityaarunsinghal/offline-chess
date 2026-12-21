@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { chromium } from '@playwright/test'
 import { preview } from 'vite'
-import { recordedHalfMoves, waitForHalfMoves } from './support.mjs'
+import { recordedHalfMoves, waitForHalfMoves, withoutBotDelay } from './support.mjs'
 
 test('the offline-ready web app starts a real chess worker after the server is gone', async t => {
   const server = await preview({
@@ -56,6 +56,7 @@ test('an engine that cannot load or crashes leaves the game as it is and offers 
   t.after(() => browser.close())
   // Service workers are off so the engine file can be withheld after the page has loaded.
   const context = await browser.newContext({ viewport: { width: 360, height: 800 }, serviceWorkers: 'block' })
+  await withoutBotDelay(context)
   const page = await context.newPage()
   await page.goto(server.resolvedUrls.local[0])
   const square = name => page.locator('#board [data-square="' + name + '"]')

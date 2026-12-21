@@ -8,7 +8,7 @@ import test from 'node:test';
 import { preview } from 'vite';
 import { chromium } from '@playwright/test';
 import { Chess } from 'chess.js';
-import { waitForHalfMoves } from './support.mjs';
+import { waitForHalfMoves, withoutBotDelay } from './support.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const startingFen = new Chess().fen();
@@ -46,6 +46,7 @@ test('installed web app cold-starts from its complete cache and resumes an offli
   });
 
   context = await chromium.launchPersistentContext(profile, options);
+  await withoutBotDelay(context);
   let page = await context.newPage();
   await page.goto(origin);
   await page.locator('#board button').first().waitFor();
@@ -57,6 +58,7 @@ test('installed web app cold-starts from its complete cache and resumes an offli
   await server.close();
 
   context = await chromium.launchPersistentContext(profile, { ...options, offline: true });
+  await withoutBotDelay(context);
   page = await context.newPage();
   const response = await page.goto(origin);
   assert.equal(response.fromServiceWorker(), true);

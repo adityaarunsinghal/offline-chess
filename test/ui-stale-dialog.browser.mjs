@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromium } from '@playwright/test';
 import { preview } from 'vite';
-import { waitForHalfMoves } from './support.mjs';
+import { waitForHalfMoves, withoutBotDelay } from './support.mjs';
 
 let browser, server;
 before(async () => {
@@ -19,6 +19,7 @@ after(async () => {
 async function openBoard(t, context) {
   const page = await (context ?? browser).newPage(context ? undefined : { viewport: { width: 360, height: 800 }, hasTouch: true, isMobile: true });
   t.after(() => page.close());
+  await withoutBotDelay(page);
   await page.addInitScript(() => {
     localStorage.setItem('pocket-chess-move-animation-speed', '0');
     // Press a control at the moment the bot's reply is being written, as a tap during the

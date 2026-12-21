@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { chromium } from '@playwright/test';
 import { preview } from 'vite';
-import { waitForHalfMoves } from './support.mjs';
+import { waitForHalfMoves, withoutBotDelay } from './support.mjs';
 
 test('live Undo works before or after a reply and the new position survives reload offline', async t => {
   const server = await preview({ logLevel: 'error', preview: { host: '127.0.0.1', port: 0 } });
@@ -10,6 +10,7 @@ test('live Undo works before or after a reply and the new position survives relo
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const context = await browser.newContext({ viewport: { width: 320, height: 568 }, hasTouch: true, isMobile: true });
+  await withoutBotDelay(context);
   const page = await context.newPage();
   await page.goto(server.resolvedUrls.local[0]);
   const undo = page.getByRole('button', { name: 'Undo', exact: true });

@@ -7,7 +7,7 @@ import { after, before, test } from 'node:test';
 import { chromium, expect } from '@playwright/test';
 import { createServer } from 'vite';
 import { getStats } from '../src/model.js';
-import { waitForHalfMoves } from './support.mjs';
+import { waitForHalfMoves, withoutBotDelay } from './support.mjs';
 
 const beginner = { id: 'beginner', name: 'Beginner', rating: 450 };
 const casual = { id: 'casual', name: 'Casual', rating: 850 };
@@ -53,6 +53,7 @@ function unfinished(level, line, secondsAgo) {
 async function openPage(t, { viewport = { width: 360, height: 800 }, speed = '240', freeze = true, reducedMotion = 'no-preference', context } = {}) {
   const page = await (context ?? browser).newPage(context ? undefined : { viewport, hasTouch: true, isMobile: true, reducedMotion });
   t.after(() => page.close());
+  await withoutBotDelay(page);
   await page.addInitScript(([speed, freeze]) => {
     if (speed) localStorage.setItem('pocket-chess-move-animation-speed', speed);
     window.boardEffects = 0;
@@ -468,8 +469,25 @@ test('with animation Off a promotion mate opens the modal at once, beside the bo
   await page.getByRole('heading', { name: 'You won' }).waitFor();
 });
 
-test('System default follows reduced motion, and Escape skips a sequence that does play', async t => {
+test('a first run plays the sequence at Normal speed, even where the device prefers reduced motion', async t => {
+  // Nothing is stored, so this is the default: Normal, which no longer defers to the device.
   const page = await openPage(t, { speed: null, reducedMotion: 'reduce' });
+  await page.getByRole('heading', { name: 'Your move' }).waitFor();
+  assert.equal(await page.evaluate(() => localStorage.getItem('pocket-chess-move-animation-speed')), null);
+  await page.locator('#game-options').tap();
+  await page.locator('#resign').tap();
+  await page.getByRole('dialog').getByRole('button', { name: 'Resign game' }).tap();
+  await page.locator('#board[data-game-end="loss"]').waitFor();
+  const length = await scrub(page, 0);
+  assert.ok(length >= 240 * 2.5 && length <= 240 * 5, 'the default should be Normal speed: ' + length);
+  assert.equal((await boardState(page)).modal, false);
+  await finishSequence(page);
+  await page.getByRole('dialog', { name: 'You lost' }).waitFor();
+  assert.deepEqual(await boardState(page).then(({ sequence, running }) => [sequence, running]), [null, 0]);
+});
+
+test('System default follows reduced motion, and Escape skips a sequence that does play', async t => {
+  const page = await openPage(t, { speed: 'system', reducedMotion: 'reduce' });
   const resign = async () => {
     await page.locator('#game-options').tap();
     await page.locator('#resign').tap();

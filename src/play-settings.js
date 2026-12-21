@@ -2,7 +2,7 @@
 export const botMoveDelay = {
   key: 'bot-move-delay',
   label: 'Bot move delay',
-  defaultValue: '0',
+  defaultValue: '1000',
   options: [
     ['0', 'No added delay'], ['250', '0.25 seconds'], ['500', '0.5 seconds'],
     ['1000', '1 second'], ['2000', '2 seconds'], ['3000', '3 seconds'], ['5000', '5 seconds'],
@@ -12,7 +12,7 @@ export const botMoveDelay = {
 export const moveAnimation = {
   key: 'move-animation-speed',
   label: 'Move animation speed',
-  defaultValue: 'system',
+  defaultValue: '240',
   options: [
     ['system', 'System default'], ['0', 'Off'], ['120', 'Fast'], ['240', 'Normal'], ['450', 'Slow'],
   ],

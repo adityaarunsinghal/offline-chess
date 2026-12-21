@@ -5,6 +5,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { chromium } from '@playwright/test';
 import { createServer } from 'vite';
+import { withoutBotDelay } from './support.mjs';
 
 let browser, server, cache;
 before(async () => {
@@ -22,6 +23,7 @@ after(async () => {
 async function openPage(t, route) {
   const page = await browser.newPage({ viewport: { width: 320, height: 640 }, hasTouch: true });
   t.after(() => page.close());
+  await withoutBotDelay(page);
   await page.addInitScript(() => {
     localStorage.setItem('pocket-chess-move-animation-speed', '450');
     // Freeze the real browser effects so assertions sample an exact frame on any machine.
