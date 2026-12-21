@@ -10,7 +10,8 @@ Play
 
 Improve
 • A practice rating that follows your results against the bots
-• Move review for every finished game, showing the engine's preferred move where you missed one
+• A result card after every game with your rating change, the time it took and your win streak
+• Move review for every finished game, rating each of your moves and showing the engine's preferred move where you missed one
 • Trends for 23 statistics over 7 days, 30 days or all time, filtered by color, opponent, opening or weekday
 • Win, draw and loss records by opponent and color
 

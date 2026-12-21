@@ -1,0 +1,9 @@
+Pocket Chess is now Offline Chess, free software under the GNU GPL.
+
+• A result card after each game: rating change, moves, time and win streak
+• Move review reports far fewer false misses and finishes sooner
+• Review rates each of your moves and jumps to your next miss
+• Larger board squares, and a landscape layout on phones
+• Settings shows the version, privacy policy and licenses
+
+Moving from Pocket Chess: export a backup there, then import it here.

@@ -103,6 +103,8 @@ try {
   // 5. Trends.
   await page.locator('#open-trends').tap();
   await page.getByRole('dialog').waitFor();
+  // The dialog focuses its first control; a focus ring would look like a selection in the image.
+  await page.evaluate(() => document.activeElement?.blur());
   await settle(page);
   await save(page, '5.png');
   await page.context().close();

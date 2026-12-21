@@ -2,7 +2,13 @@
 
 Free, open-source chess for Android that needs no internet connection. Play four built-in bots, follow a practice rating and review your own moves. The app has no ads, no accounts and no tracking, and it requests no Android permissions.
 
-![The board during a game](docs/board-1.1.png)
+<p>
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" width="150" alt="The board during a game, with the legal moves for one piece marked">
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.png" width="150" alt="The result card after a win, showing the rating change, move count, time and win streak">
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/4.png" width="150" alt="Game review, with each move rated and the engine’s preferred move shown for a miss">
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3.png" width="150" alt="Stats, with the practice rating, rating history and move quality">
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/5.png" width="150" alt="Trends, charting the practice rating over 30 days">
+</p>
 
 ## Install on Android
 
@@ -32,7 +38,7 @@ Choose White or Black and a bot level. Tap a piece to see legal destinations. Ca
 
 Tap **Undo** below the board to return to the position before your last move. It also takes back the bot’s reply if one has arrived. You can undo repeatedly during an unfinished game, including after reopening it. When you play Black, the bot’s opening move stays on the board.
 
-Tap the gear in the top right to open **Settings**. **Bot move delay** sets the minimum reply time, with options from no added delay to five seconds. The engine thinks during the wait. **Move animation speed** controls how pieces slide on the board and in replay. Choose Off, Fast, Normal, Slow or System default. System default follows your device’s reduced-motion preference. Both choices are saved on the device. [Design references](docs/DESIGN.md)
+Tap the gear in the top right to open **Settings**. **Bot move delay** sets the minimum reply time, with options from no added delay to five seconds. The engine thinks during the wait. **Move animation speed** controls how pieces slide on the board and in replay. Choose Off, Fast, Normal, Slow or System default. System default follows your device’s reduced-motion preference. Both choices are saved on the device. **About**, at the bottom of Settings, shows the version and opens the privacy policy, the license and the third-party notices, all stored inside the app. [Design references](docs/DESIGN.md)
 
 When a game ends, a short sequence plays on the final position and a result card opens with your rating change, the number of moves, the time the game took and your record against that opponent. Tap the board to skip the sequence. It follows the animation speed setting, so Off opens the card at once. From the card you can start a new game or review the one you just played.
 
@@ -42,9 +48,11 @@ You can review finished games a move at a time, see your win/draw/loss record by
 
 ### Move quality and trends
 
-**Stats → Move quality** analyzes your moves from finished games, including games from earlier releases. The local engine compares all legal alternatives at the same search depth for that decision. **Best** includes tied top moves. **Good** is within one pawn of the best estimate, or keeps the same forced-mate outcome. A **Miss** loses more than a pawn of estimated value, misses a forced mate, or allows an avoidable mate. Moves with only one legal reply appear as **Forced** and are excluded from category percentages.
+**Stats → Move quality** analyzes your moves from finished games, including games from earlier releases. The local engine compares all legal alternatives at the same search depth for that decision and follows exchanges until the position is quiet. **Best** includes tied top moves. **Good** gives up less than 10 points of estimated winning chance, or keeps the same forced-mate outcome. A **Miss** gives up 10 points or more, misses a forced mate, or allows an avoidable mate. From a level position 10 points is a little more than a pawn; in a game already won or lost, the same material counts for less. Moves with only one legal reply appear as **Forced** and are excluded from category percentages.
 
-Open **Game history → Review**, then tap a move in the score sheet or step through the board. For a good move or a miss, the review gives the engine’s preferred move in standard chess notation. The coverage line shows how many of your moves have been analyzed. Analysis pauses when you return to the live board and resumes from saved results when you open Stats. Game backups carry the moves so another installation can rebuild the analysis offline.
+The labels come from a short search on your phone. Treat a Miss as a reason to look at the move again: a stronger engine often disagrees, and real mistakes can pass as Good. [How the reviewer was measured](ENGINE.md#offline-move-review)
+
+Open **Game history → Review**, then tap a move in the score sheet or step through the board. The score sheet marks each of your moves Best, Good, Miss or Forced, and **Next miss** jumps to your next miss. For a good move or a miss, the review gives the engine’s preferred move in standard chess notation. The coverage line shows how many of your moves have been analyzed. Analysis pauses when you return to the live board and resumes from saved results when you open Stats. Game backups carry the moves so another installation can rebuild the analysis offline.
 
 Open **Stats → Trends** beside Rating history to chart any of 23 metrics over 7 days, 30 days or all time. Choose a statistic and tap the chart to inspect a date. For game and move metrics, expand **Game filters** to narrow results by color, opponent, opening or weekday. Your rating and streak histories follow the whole record. Move-quality percentages use analyzed decisions, and missing analysis appears as a gap.
 
@@ -72,6 +80,8 @@ npm run test:browser
 On Linux, use `npx playwright install --with-deps chromium` to install the browser's system libraries as well.
 
 For local PWA use, run `npm run preview` and open the printed localhost URL. Wait for the app's offline-ready indicator before disconnecting. The Android package bundles the same release and works immediately without a web server. See [Android packaging and signing](ANDROID.md).
+
+To regenerate the screenshots above and the store feature graphic from the current build, run `npm run build` and then `npm run store-assets`.
 
 To rebuild the circular knight artwork used by the header and launcher, install [uv](https://docs.astral.sh/uv/) and run `uv run scripts/icons.py`. The runtime does not require Python.
 
