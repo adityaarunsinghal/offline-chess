@@ -1,6 +1,7 @@
 import { Chess } from 'chess.js';
 import { gamePgn, getStats, replayGame } from './model.js';
 import { animateMove, stopBoardMotion } from './motion.js';
+import { renderQualitySummary, renderSelectedMoveQuality } from './quality-view.js';
 
 const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const periods = [[7, '7 days'], [30, '30 days'], [null, 'All time']];
@@ -256,7 +257,7 @@ function classicPiece(color, type) {
   return import.meta.env.BASE_URL + 'pieces/classic/' + color + type + '.svg';
 }
 
-export function renderReplay(container, record, pieceUrl = classicPiece) {
+export function renderReplay(container, record, pieceUrl = classicPiece, quality) {
   const finalPosition = replayGame(record);
   const moves = finalPosition.history({ verbose: true });
   const startingFen = moves[0]?.before ?? finalPosition.fen();
@@ -269,6 +270,8 @@ export function renderReplay(container, record, pieceUrl = classicPiece) {
   board.tabIndex = 0;
   const positionLabel = element('div', 'pc-replay-caption');
   positionLabel.setAttribute('aria-live', 'polite');
+  const selectedQuality = quality ? element('p', 'pc-selected-quality') : null;
+  if (selectedQuality) selectedQuality.setAttribute('aria-live', 'polite');
   const controls = element('div', 'pc-replay-controls');
   let current = 0;
   const start = button('pc-step-control', 'Start', () => seek(0));
@@ -307,6 +310,7 @@ export function renderReplay(container, record, pieceUrl = classicPiece) {
     if (ply === previous - 1) animateMove(board, moves[previous - 1], pieceUrl, true);
     const turn = ply === moves.length ? 'Final position' : turnLabel(position.turn()) + ' to move';
     positionLabel.replaceChildren(element('strong', null, title), element('span', null, turn));
+    if (selectedQuality) renderSelectedMoveQuality(selectedQuality, quality, record, move, ply - 1);
     start.disabled = prev.disabled = ply === 0;
     next.disabled = end.disabled = ply === moves.length;
     const step = moveButtons[ply - 1];
@@ -334,10 +338,22 @@ export function renderReplay(container, record, pieceUrl = classicPiece) {
   const download = button('pc-pgn-control', 'Export PGN', () => exportPgn(record, download, downloadStatus));
   const footer = element('div', 'pc-replay-footer');
   footer.append(download, downloadStatus);
-  root.append(intro, board, positionLabel, controls);
+  root.append(intro, board, positionLabel);
+  if (selectedQuality) root.append(selectedQuality);
+  root.append(controls);
   if (moves.length) root.append(notation);
   else root.append(element('p', 'pc-insights-note', 'This game ended before the first move.'));
+  let updateSummary;
+  if (quality) {
+    const summary = element('section', 'pc-replay-quality');
+    root.append(summary);
+    updateSummary = renderQualitySummary(summary, quality, record);
+  }
   root.append(footer);
   container.replaceChildren(root);
   seek(0);
+  if (quality) return () => {
+    updateSummary();
+    renderSelectedMoveQuality(selectedQuality, quality, record, moves[current - 1], current - 1);
+  };
 }

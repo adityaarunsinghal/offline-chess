@@ -259,8 +259,15 @@ main {
 .match-header p, .dialog-copy { color: var(--muted); line-height: 1.45; }
 #retry-bot { margin-top: 12px; }
 .match-actions, .dialog-actions, .backup-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.match-actions { grid-area: actions; }
+.match-actions { grid-area: actions; container-type: inline-size; }
 .match-actions .button { flex: 1 1 auto; }
+.match-actions #undo-turn { flex: 0 0 auto; padding-inline: 11px; }
+@container (max-width: 400px) {
+  .match-actions #new-game .icon, .match-actions #game-options .icon { display: none; }
+}
+@container (max-width: 325px) {
+  .match-actions #undo-turn .icon { display: none; }
+}
 .button {
   display: inline-flex;
   align-items: center;
@@ -466,7 +473,7 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
   .frame { grid-template-columns: 14px minmax(0, 1fr) 4px; grid-template-rows: 4px minmax(0, 1fr) 14px; }
   .ranks, .files { font-size: 9px; }
   .match-actions { flex-wrap: nowrap; }
-  .match-actions .button { flex: 1 1 0; padding-inline: 6px; }
+  .match-actions .button { padding-inline: 6px; }
   .scoresheet { margin-top: 2px; }
   .section-head { margin: 8px 0; }
   .section-head h2, .stats-card h2 { font-size: 1.55rem; }

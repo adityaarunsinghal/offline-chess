@@ -187,3 +187,56 @@ test('preserves an underpromotion and records an actual stalemate as a draw', as
   assert.equal(store.state.games[0].result, 'draw');
   assert.equal(validateBackup(store.exportBackup()).games[0].moves.length, 19);
 });
+
+test('Undo returns White or Black to their previous decision and keeps the opening bot move', async t => {
+  const store = await session(t);
+  await play(store, 'b', casual, ['e2e4']);
+  await assert.rejects(store.undoTurn(), /Play a move/);
+  const original = store.state.active;
+  await store.playMove(original.id, 1, 'c7c5');
+  await store.undoTurn();
+  assert.deepEqual(store.state.active, original);
+  await store.playMove(original.id, 1, 'e7e5');
+  await store.playMove(original.id, 2, 'g1f3');
+  await store.undoTurn();
+  assert.deepEqual(store.state.active, original);
+  assert.equal(replayGame(store.state.active).turn(), 'b');
+
+  await store.startGame({ playerColor: 'w', level: club }, store.state.revision, { replaceExisting: true });
+  const white = store.state.active;
+  await store.playMove(white.id, 0, 'e2e4');
+  await store.playMove(white.id, 1, 'e7e5');
+  await store.playMove(white.id, 2, 'g1f3');
+  await store.playMove(white.id, 3, 'b8c6');
+  await store.undoTurn();
+  assert.deepEqual(store.state.active.moves, ['e2e4', 'e7e5']);
+  await store.undoTurn();
+  assert.deepEqual(store.state.active, white);
+  await assert.rejects(store.undoTurn(), /Play a move/);
+});
+
+test('Undo restores special moves from saved history and leaves finished results and ratings intact', async t => {
+  const store = await session(t);
+  await play(store, 'w', club, mate);
+  const archive = store.state.games;
+  const rating = getStats(store.state).rating;
+  await assert.rejects(store.undoTurn(), /Play a move/);
+  const lines = [
+    ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4', 'g8f6', 'e1g1', 'f8c5'],
+    ['e2e4', 'a7a6', 'e4e5', 'd7d5', 'e5d6', 'c7d6'],
+    ['a2a4', 'h7h5', 'a4a5', 'h5h4', 'a5a6', 'h4h3', 'a6b7', 'h3g2', 'b7a8n', 'e7e6'],
+  ];
+  for (const line of lines) {
+    await play(store, 'w', club, line);
+    // An in-progress game restored from an older version has the same move list.
+    await store.replaceBackup(store.exportBackup());
+    const game = store.state.active;
+    const prior = { ...game, moves: line.slice(0, -2) };
+    await store.undoTurn();
+    assert.deepEqual(store.state.active, prior);
+    assert.equal(replayGame(store.state.active).fen(), replayGame(prior).fen());
+    assert.deepEqual(store.state.games, archive);
+    assert.equal(getStats(store.state).rating, rating);
+    await store.discardGame(game.id, prior.moves.length);
+  }
+});

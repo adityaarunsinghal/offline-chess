@@ -50,6 +50,15 @@ export function replayGame(game) {
   return chess;
 }
 
+// Moves are stored in order from White's first ply. Slicing before this index
+// restores the player's turn, whether the bot has replied yet or not.
+export function lastPlayerMoveIndex(game) {
+  if (!game || game.result || !game.moves.length) return -1;
+  const last = game.moves.length - 1;
+  const lastColor = last % 2 === 0 ? 'w' : 'b';
+  return lastColor === game.playerColor ? last : last - 1;
+}
+
 function outcome(chess, playerColor) {
   if (chess.isCheckmate()) {
     return { result: chess.turn() === playerColor ? 'loss' : 'win', reason: 'checkmate' };
@@ -450,6 +459,22 @@ export async function openGameStore(options = {}) {
         const final = outcome(chess, game.playerColor);
         if (!final) return { active: next };
         return { active: null, finished: { ...next, ...final, endedAt: Math.max(now(), game.startedAt) } };
+      });
+    },
+    undoTurn() {
+      const seen = state;
+      const game = seen.active;
+      const index = lastPlayerMoveIndex(game);
+      return change(current => {
+        requireValue(index >= 0, 'Play a move before using Undo.');
+        const ply = game.moves.length;
+        // A bot reply can commit between the tap and this transaction. Accept
+        // that single continuation, while rejecting a stale Undo or a new game.
+        const replyArrived = index === ply - 1 && current.revision === seen.revision + 1 &&
+          current.archiveRevision === seen.archiveRevision && current.active?.id === game.id &&
+          current.active.moves.length === ply + 1;
+        if (!replyArrived) activeAt(current, game.id, ply, seen.revision);
+        return { active: { ...game, moves: game.moves.slice(0, index) } };
       });
     },
     resign(id, ply, revision = state.revision) {

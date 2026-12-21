@@ -1,0 +1,486 @@
+import { getStats, PLACEMENT_GAMES, replayGame } from './model.js';
+
+const DAY = 86_400_000;
+const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const numbers = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+const monthDay = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+const dateWithYear = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+const monthWithYear = new Intl.DateTimeFormat(undefined, { month: 'short', year: 'numeric', timeZone: 'UTC' });
+
+const groups = {
+  'Rating': {
+    rating: ['Practice rating', 'Your rating after the last game, carried forward until you play again.', 'rating'],
+    peak: ['Peak rating', 'Your highest post-game rating up to each date.', 'rating'],
+    change: ['Rating change', 'Rating points gained or lost in the selected games.', 'change'],
+    placement: ['Placement games left', 'Games remaining until you finish your first ten placement games.', 'games'],
+  },
+  'Results': {
+    games: ['Games played', 'Completed games by local finish date.', 'games'],
+    wins: ['Wins', 'Games you won.', 'wins'],
+    draws: ['Draws', 'Games you drew.', 'draws'],
+    losses: ['Losses', 'Games you lost.', 'losses'],
+    winRate: ['Win rate', 'Wins divided by completed games.', '%'],
+    scoreRate: ['Score', 'Wins plus half a point per draw, divided by completed games.', '%'],
+    streak: ['Current win streak', 'Consecutive wins after the last game on each date.', 'wins'],
+    bestStreak: ['Best win streak', 'Your longest run of consecutive wins up to each date.', 'wins'],
+  },
+  'Activity': {
+    activeDays: ['Active days', 'Local dates when you finished at least one game.', 'days'],
+    moves: ['Your moves', 'The number of moves you played in completed games.', 'moves'],
+    movesPerGame: ['Moves per game', 'Your moves divided by completed games.', 'moves/game'],
+  },
+  'Move quality': {
+    best: ['Best moves', 'Moves marked Best by the engine.', 'moves'],
+    good: ['Good moves', 'Moves marked Good by the engine.', 'moves'],
+    miss: ['Misses', 'Moves marked Miss by the engine.', 'moves'],
+    forced: ['Forced moves', 'Moves with only one legal choice.', 'moves'],
+    bestRate: ['Best move rate', 'Best moves divided by analyzed moves with a choice.', '%'],
+    goodRate: ['Good move rate', 'Good moves divided by analyzed moves with a choice.', '%'],
+    missRate: ['Miss rate', 'Misses divided by analyzed moves with a choice.', '%'],
+    coverage: ['Analysis coverage', 'Analyzed player moves divided by all your moves.', '%'],
+  },
+};
+const metrics = Object.assign({}, ...Object.values(groups));
+const snapshotMetrics = new Set(['rating', 'peak', 'streak', 'bestStreak', 'placement']);
+const qualityKeys = ['best', 'good', 'miss', 'forced'];
+const qualityMetrics = new Set(Object.keys(groups['Move quality']));
+
+// Day numbers represent local calendar dates. Advancing a day works across DST.
+function dayNumber(time) {
+  return Math.floor((time - new Date(time).getTimezoneOffset() * 60_000) / DAY);
+}
+
+function openingKey(game) {
+  const plies = game.playerColor === 'w' ? 1 : 2;
+  return game.moves.length >= plies ? game.moves.slice(0, plies).join(' ') : '';
+}
+
+function chronologicalArchive(games) {
+  // Stable sort retains archive order when two games share their finish timestamp.
+  const ordered = [...games].sort((a, b) => a.endedAt - b.endedAt);
+  const ratings = new Map(getStats({ games }).ratingHistory.map(item => [item.gameId, item]));
+  let peak = -Infinity, streak = 0, bestStreak = 0;
+  return ordered.map((game, index) => {
+    const { rating, change } = ratings.get(game.id);
+    peak = Math.max(peak, rating);
+    streak = game.result === 'win' ? streak + 1 : 0;
+    bestStreak = Math.max(bestStreak, streak);
+    return {
+      game, day: dayNumber(game.endedAt), weekday: String(new Date(game.endedAt).getDay()),
+      opening: openingKey(game), moves: Math.floor((game.moves.length + (game.playerColor === 'w' ? 1 : 0)) / 2),
+      rating, change, peak, streak, bestStreak, placement: Math.max(0, PLACEMENT_GAMES - index - 1),
+    };
+  });
+}
+
+function makeBuckets(first, last) {
+  const days = last - first + 1;
+  const step = days <= 60 ? 'day' : days <= 365 ? 'week' : days <= 1826 ? 'month' : 'year';
+  const yearsPerBucket = Math.max(1, Math.ceil(days / (365.25 * 40)));
+  const buckets = [];
+  for (let start = first; start <= last;) {
+    const date = new Date(start * DAY);
+    let next = start + 1;
+    if (step === 'week') next = start + 7 - (date.getUTCDay() + 6) % 7;
+    if (step === 'month') next = Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1) / DAY;
+    if (step === 'year') {
+      const nextYear = (Math.floor(date.getUTCFullYear() / yearsPerBucket) + 1) * yearsPerBucket;
+      next = Date.UTC(nextYear, 0, 1) / DAY;
+    }
+    // The latest importable JS date has no representable following month/year.
+    const end = Number.isFinite(next) ? Math.min(last, next - 1) : last;
+    buckets.push({
+      start, end, games: 0, wins: 0, draws: 0, losses: 0, change: 0, moves: 0, activeDays: 0,
+      best: 0, good: 0, miss: 0, forced: 0, analyzed: 0, decisions: 0,
+    });
+    start = end + 1;
+  }
+  return { buckets, step, yearsPerBucket };
+}
+
+function matches(entry, filters) {
+  const game = entry.game;
+  return (!filters.color || game.playerColor === filters.color)
+    && (!filters.opponent || game.level.id === filters.opponent)
+    && (!filters.opening || entry.opening === filters.opening)
+    && (!filters.weekday || entry.weekday === filters.weekday);
+}
+
+function measure(bucket, metric, lastGame) {
+  if (snapshotMetrics.has(metric)) return lastGame?.[metric] ?? null;
+  if (metric === 'scoreRate') return bucket.games ? 100 * (bucket.wins + bucket.draws * .5) / bucket.games : null;
+  if (metric === 'winRate') return bucket.games ? 100 * bucket.wins / bucket.games : null;
+  if (metric === 'movesPerGame') return bucket.games ? bucket.moves / bucket.games : null;
+  if (metric === 'coverage') return bucket.moves ? 100 * bucket.analyzed / bucket.moves : null;
+  if (qualityMetrics.has(metric)) {
+    if (metric.endsWith('Rate')) return bucket.decisions ? 100 * bucket[metric.slice(0, -4)] / bucket.decisions : null;
+    return bucket.analyzed ? bucket[metric] : null;
+  }
+  return bucket[metric];
+}
+
+function aggregate(entries, { metric = 'rating', days = 30, now = Date.now(), filters = {}, qualityStore } = {}) {
+  const last = days === null ? entries.at(-1)?.day ?? dayNumber(now) : dayNumber(now);
+  const first = days === null ? entries[0]?.day ?? last : last - days + 1;
+  const { buckets, step, yearsPerBucket } = makeBuckets(first, last);
+  const snapshot = snapshotMetrics.has(metric);
+  let pos = 0, lastGame = null, games = 0, moves = 0, analyzed = 0, warning = '';
+  while (pos < entries.length && entries[pos].day < first) lastGame = entries[pos++];
+
+  for (const bucket of buckets) {
+    let lastActive = null;
+    while (pos < entries.length && entries[pos].day <= bucket.end) {
+      const entry = entries[pos++];
+      lastGame = entry;
+      if (!snapshot && !matches(entry, filters)) continue;
+      bucket.games++;
+      bucket[{ win: 'wins', draw: 'draws', loss: 'losses' }[entry.game.result]]++;
+      bucket.moves += entry.moves;
+      bucket.change += entry.change;
+      if (entry.day !== lastActive) bucket.activeDays++;
+      lastActive = entry.day;
+      if (qualityMetrics.has(metric)) {
+        const summary = qualityStore?.summary(entry.game);
+        if (summary) {
+          for (const key of qualityKeys) bucket[key] += summary[key];
+          bucket.analyzed += summary.analyzed;
+          bucket.decisions += summary.decisions;
+          warning ||= summary.warning || '';
+        }
+      }
+    }
+    bucket.value = measure(bucket, metric, lastGame);
+    games += bucket.games;
+    moves += bucket.moves;
+    analyzed += bucket.analyzed;
+  }
+  return { metric, first, last, buckets, step, yearsPerBucket, games, moves, analyzed, warning };
+}
+
+export function buildTrend(games, options) {
+  return aggregate(chronologicalArchive(games), options);
+}
+
+function element(tag, className, content) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (content != null) node.textContent = content;
+  return node;
+}
+
+function button(className, label, click) {
+  const result = element('button', className, label);
+  result.type = 'button';
+  result.addEventListener('click', click);
+  return result;
+}
+
+function option(key, name) {
+  const item = element('option', '', name);
+  item.value = key;
+  return item;
+}
+
+// The selected label may wrap, even for an imported opponent with a long name.
+// The underlying native select handles pointer, keyboard, and Android list access.
+function selectField(name, onChange) {
+  const field = element('label', 'pc-trend-field');
+  const box = element('span', 'pc-trend-selectbox');
+  const control = element('select');
+  control.setAttribute('aria-label', name);
+  const current = element('span', 'pc-trend-selected');
+  current.setAttribute('aria-hidden', 'true');
+  const syncLabel = () => { current.textContent = control.selectedOptions[0]?.textContent ?? ''; };
+  control.addEventListener('change', () => { syncLabel(); onChange(control.value); });
+  box.append(control, current);
+  field.append(element('span', 'pc-trend-field-label', name), box);
+  return { field, control, syncLabel };
+}
+
+function scopeOptions(entries) {
+  const names = new Map();
+  const openings = new Map();
+  for (const { game, opening } of entries) {
+    names.set(game.level.id, game.level.name);
+    if (opening && !openings.has(opening)) {
+      const moves = opening.split(' ');
+      const line = replayGame({ moves }).history().join(' ');
+      openings.set(opening, '1. ' + line + (game.playerColor === 'w' ? ' · White' : ' · Black'));
+    }
+  }
+  const byLabel = (a, b) => a[1].localeCompare(b[1]);
+  return {
+    color: [['w', 'White'], ['b', 'Black']],
+    opponent: [...names].sort(byLabel),
+    opening: [...openings].sort(byLabel),
+    weekday: [1, 2, 3, 4, 5, 6, 0].map(index => [String(index), weekdays[index]]),
+  };
+}
+
+function dateLabel(bucket) {
+  const start = new Date(bucket.start * DAY);
+  const end = new Date(bucket.end * DAY);
+  if (bucket.start === bucket.end) return dateWithYear.format(start);
+  return dateWithYear.formatRange(start, end);
+}
+
+function count(value, singular, plural = singular + 's') {
+  return numbers.format(value) + ' ' + (Math.abs(value) === 1 ? singular : plural);
+}
+
+function formatValue(value, metric) {
+  if (value === null) return '—';
+  const unit = metrics[metric][2];
+  if (unit === '%') return numbers.format(value) + '%';
+  if (unit === 'change') return (value > 0 ? '+' : '') + count(value, 'pt');
+  if (unit === 'rating') return numbers.format(value);
+  if (unit === 'moves/game') return numbers.format(value) + ' moves/game';
+  const singular = { moves: 'move', games: 'game', wins: 'win', draws: 'draw', losses: 'loss', days: 'day' }[unit];
+  return count(value, singular, unit);
+}
+
+function unknownReason(metric, bucket) {
+  if (!bucket.games) return 'No completed games';
+  if (!bucket.moves) return 'No player moves';
+  if (metric.endsWith('Rate') && bucket.analyzed && !bucket.decisions) return 'Only forced moves analyzed';
+  return 'No moves analyzed';
+}
+
+function axisRange(trend) {
+  const unit = metrics[trend.metric][2];
+  if (unit === '%') return [0, 100];
+  const values = trend.buckets.map(bucket => bucket.value).filter(value => value !== null);
+  const max = Math.max(0, ...values), min = Math.min(0, ...values);
+  if (unit === 'rating') {
+    const lo = Math.min(...values), hi = Math.max(...values);
+    const pad = Math.max(5, (hi - lo) / 10);
+    return [Math.floor((lo - pad) / 5) * 5, Math.ceil((hi + pad) / 5) * 5];
+  }
+  if (unit === 'change') {
+    const top = Math.ceil(Math.max(Math.abs(min), max, 1));
+    return [-top, top];
+  }
+  return [0, Math.max(1, Math.ceil(max))];
+}
+
+function svgNode(tag, attrs) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  return node;
+}
+
+function drawGraph(chart, trend, initialIndex, onSelect) {
+  const { buckets, metric } = trend;
+  const [min, max] = axisRange(trend);
+  const unit = metrics[metric][2];
+  const line = snapshotMetrics.has(metric) || unit === '%' || metric === 'movesPerGame';
+  const x = index => 100 * (index + .5) / buckets.length;
+  const y = value => 100 - 100 * (value - min) / (max - min);
+
+  const frame = element('div', 'pc-trend-frame');
+  const axis = element('div', 'pc-trend-y-axis');
+  const axisValue = v => numbers.format(v) + (unit === '%' ? '%' : '');
+  axis.append(element('span', '', axisValue(max)), element('span', '', axisValue(min)));
+  if (min < 0 && max > 0) axis.insertBefore(element('span', '', '0'), axis.lastChild);
+  const plot = element('div', 'pc-trend-plot');
+  plot.tabIndex = 0;
+  plot.setAttribute('role', 'slider');
+  plot.setAttribute('aria-label', metrics[metric][0] + ' by date');
+  plot.setAttribute('aria-valuemin', '1');
+  plot.setAttribute('aria-valuemax', String(buckets.length));
+  const svg = svgNode('svg', { viewBox: '0 0 100 100', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+  let path = '', penDown = false;
+  for (const [index, bucket] of buckets.entries()) {
+    if (bucket.value === null) {
+      penDown = false;
+      continue;
+    }
+    const cx = x(index), cy = y(bucket.value);
+    if (line) {
+      path += (penDown ? ' L ' : ' M ') + cx + ' ' + cy;
+      penDown = true;
+      const point = element('i', 'pc-trend-dot');
+      point.style.left = cx + '%';
+      point.style.top = cy + '%';
+      plot.append(point);
+    } else {
+      const w = Math.min(60 / buckets.length, 7);
+      svg.append(svgNode('rect', { x: cx - w / 2, y: Math.min(cy, y(0)), width: w, height: Math.abs(y(0) - cy) }));
+      if (!bucket.value) {
+        svg.append(svgNode('path', { d: 'M ' + (cx - w / 2) + ' ' + cy + ' h ' + w, 'vector-effect': 'non-scaling-stroke' }));
+      }
+    }
+  }
+  if (path) svg.append(svgNode('path', { d: path, 'vector-effect': 'non-scaling-stroke' }));
+  plot.prepend(svg);
+  const cursor = element('span', 'pc-trend-cursor');
+  plot.append(cursor);
+  const dates = element('div', 'pc-trend-dates');
+  const first = new Date(trend.first * DAY), last = new Date(trend.last * DAY);
+  const axisDate = date => {
+    if (trend.step === 'year') return String(date.getUTCFullYear());
+    if (trend.step === 'month') return monthWithYear.format(date);
+    return (first.getUTCFullYear() === last.getUTCFullYear() ? monthDay : dateWithYear).format(date);
+  };
+  dates.append(element('span', '', axisDate(first)));
+  if (buckets.length > 1) dates.append(element('span', '', axisDate(last)));
+  frame.append(axis, plot, dates);
+  const readout = element('div', 'pc-trend-readout');
+  const information = element('div', 'pc-trend-reading');
+  information.setAttribute('role', 'status');
+  information.setAttribute('aria-live', 'polite');
+  const date = element('span', 'pc-trend-date');
+  const value = element('strong', 'pc-trend-value');
+  const note = element('span', 'pc-trend-reading-note');
+  information.append(date, value, note);
+  const stepBack = button('pc-trend-step', '‹', () => inspect(active - 1));
+  const stepNext = button('pc-trend-step', '›', () => inspect(active + 1));
+  stepBack.setAttribute('aria-label', 'Previous date');
+  stepNext.setAttribute('aria-label', 'Next date');
+  readout.append(information, stepBack, stepNext);
+  chart.replaceChildren(frame, readout);
+
+  let active = initialIndex;
+  function inspect(index) {
+    active = Math.min(buckets.length - 1, Math.max(0, index));
+    const bucket = buckets[active];
+    date.textContent = dateLabel(bucket);
+    value.textContent = formatValue(bucket.value, metric);
+    note.textContent = qualityMetrics.has(metric) && bucket.moves
+      ? count(bucket.analyzed, 'move') + ' analyzed of ' + numbers.format(bucket.moves)
+      : count(bucket.games, 'completed game');
+    if (bucket.value === null) note.textContent = unknownReason(metric, bucket);
+    plot.setAttribute('aria-valuenow', String(active + 1));
+    plot.setAttribute('aria-valuetext', date.textContent + ', ' + value.textContent + ', ' + note.textContent);
+    cursor.style.left = x(active) + '%';
+    stepBack.disabled = active === 0;
+    stepNext.disabled = active === buckets.length - 1;
+    onSelect(bucket.start);
+  }
+
+  plot.addEventListener('click', event => {
+    const rect = plot.getBoundingClientRect();
+    inspect(Math.floor((event.clientX - rect.left) / rect.width * buckets.length));
+  });
+  plot.addEventListener('keydown', event => {
+    const destination = { ArrowLeft: active - 1, ArrowDown: active - 1, ArrowRight: active + 1, ArrowUp: active + 1, Home: 0, End: buckets.length - 1 };
+    if (!Object.hasOwn(destination, event.key)) return;
+    event.preventDefault();
+    inspect(destination[event.key]);
+  });
+  inspect(active);
+}
+
+export function renderTrends(container, state, qualityStore) {
+  const root = element('div', 'pc-insights pc-trends');
+  const settings = element('div', 'pc-trend-settings');
+  let entries = chronologicalArchive(state.games);
+  let metric = 'rating', days = 30, selectedDay = null, availableOptions;
+  const filters = {};
+  const metricField = selectField('Statistic', key => { metric = key; render(); });
+  for (const [label, items] of Object.entries(groups)) {
+    const group = element('optgroup');
+    group.label = label;
+    for (const [key, [name]] of Object.entries(items)) group.append(option(key, name));
+    metricField.control.append(group);
+  }
+  metricField.syncLabel();
+  const picker = element('div', 'pc-period-picker');
+  picker.setAttribute('role', 'group');
+  picker.setAttribute('aria-label', 'Trend period');
+  const periods = [[7, '7 days'], [30, '30 days'], [null, 'All time']];
+  for (const [period, label] of periods) {
+    picker.append(button('pc-period-control', label, () => { days = period; selectedDay = null; render(); }));
+  }
+  settings.append(metricField.field, picker);
+
+  const filterBox = element('details', 'pc-trend-filters');
+  const filterToggle = element('summary', 'pc-trend-toggle', 'Game filters');
+  const filterGrid = element('div', 'pc-trend-filter-grid');
+  const controls = {};
+  const filterNames = {
+    color: ['Your color', 'Both colors'], opponent: ['Opponent', 'All opponents'],
+    opening: ['Opening', 'All openings'], weekday: ['Weekday', 'All weekdays'],
+  };
+  for (const [key, [label, all]] of Object.entries(filterNames)) {
+    controls[key] = selectField(label, value => { filters[key] = value; selectedDay = null; render(); });
+    controls[key].control.append(option('', all));
+    controls[key].syncLabel();
+    filterGrid.append(controls[key].field);
+  }
+  function refreshOptions() {
+    if (availableOptions) return;
+    availableOptions = scopeOptions(entries);
+    for (const [key, { control, syncLabel }] of Object.entries(controls)) {
+      control.replaceChildren(option('', filterNames[key][1]), ...availableOptions[key].map(([value, name]) => option(value, name)));
+      control.value = filters[key] || '';
+      if (!control.selectedOptions.length) control.value = filters[key] = '';
+      syncLabel();
+    }
+  }
+  filterBox.addEventListener('toggle', () => { if (filterBox.open) refreshOptions(); });
+  filterBox.append(filterToggle, filterGrid);
+
+  const scope = element('p', 'pc-trend-scope');
+  const chart = element('div', 'pc-trend-chart');
+  const definition = element('p', 'pc-insights-note pc-trend-definition');
+  const failure = element('div', 'pc-trend-warning');
+  const warning = element('p', 'pc-insights-note');
+  warning.setAttribute('role', 'status');
+  failure.append(warning, button('button small', 'Retry analysis', () => qualityStore.retry()));
+  root.append(settings, scope, chart, definition, failure, filterBox);
+  container.replaceChildren(root);
+
+  let visibleTrend;
+  function render(qualityRefresh = false) {
+    const trend = aggregate(entries, { metric, days, filters, qualityStore });
+    if (qualityRefresh && visibleTrend?.first === trend.first && visibleTrend.last === trend.last && visibleTrend.warning === trend.warning &&
+        trend.buckets.every((point, i) => point.analyzed === visibleTrend.buckets[i].analyzed && point.value === visibleTrend.buckets[i].value)) return;
+    visibleTrend = trend;
+    failure.hidden = !trend.warning;
+    warning.textContent = trend.warning;
+    const allRecord = snapshotMetrics.has(metric);
+    const activeFilters = Object.values(filters).filter(Boolean).length;
+    filterBox.hidden = allRecord;
+    filterToggle.textContent = activeFilters ? 'Game filters (' + activeFilters + ')' : 'Game filters';
+    for (const [index, [period]] of periods.entries()) picker.children[index].setAttribute('aria-pressed', String(days === period));
+    const cadence = { day: 'Daily', week: 'Weekly', month: 'Monthly', year: trend.yearsPerBucket > 1 ? trend.yearsPerBucket + '-year intervals' : 'Yearly' }[trend.step];
+    scope.textContent = cadence + ' · ' + count(trend.games, 'game');
+    if (qualityMetrics.has(metric)) scope.textContent += ' · ' + numbers.format(trend.analyzed) + '/' + count(trend.moves, 'move') + ' analyzed';
+    definition.textContent = metrics[metric][1];
+    if (allRecord && activeFilters) definition.textContent += ' Includes all opponents, colors and openings.';
+    if (!entries.length || (!trend.games && !allRecord) || trend.buckets.every(point => point.value === null)) {
+      const noMatches = !trend.games;
+      const title = !entries.length ? 'No completed games yet' : noMatches ? 'No games in this selection'
+        : !trend.moves ? 'No player moves' : trend.analyzed ? 'No analyzed choices' : 'No moves analyzed yet';
+      const detail = !entries.length ? 'Finish a game to start your history.' : noMatches
+        ? 'Try a different date range' + (allRecord || !activeFilters ? '.' : ' or game filter.')
+        : !trend.moves ? 'These games ended before your first move.' : trend.analyzed
+          ? 'The analyzed moves were forced.' : trend.warning ? '' : 'This graph fills in as your archived moves are analyzed.';
+      chart.replaceChildren(element('div', 'pc-trend-empty'));
+      chart.firstChild.append(element('h3', 'pc-insights-heading', title), element('p', 'pc-insights-note', detail));
+      return;
+    }
+    let index = selectedDay === null ? -1 : trend.buckets.findIndex(b => b.start <= selectedDay && b.end >= selectedDay);
+    if (index < 0) index = trend.buckets.findLastIndex(b => b.games);
+    if (index < 0) index = trend.buckets.length - 1;
+    const focusLabel = chart.contains(document.activeElement) ? document.activeElement.getAttribute('aria-label') : null;
+    drawGraph(chart, trend, index, day => { selectedDay = day; });
+    if (focusLabel) {
+      const target = [...chart.querySelectorAll('[aria-label]')].find(node => node.getAttribute('aria-label') === focusLabel);
+      if (target && !target.disabled) target.focus({ preventScroll: true });
+    }
+  }
+  render();
+  return nextState => {
+    const archiveChanged = nextState.games !== state.games;
+    if (!archiveChanged && !qualityMetrics.has(metric)) return;
+    if (archiveChanged) {
+      entries = chronologicalArchive(nextState.games);
+      availableOptions = null;
+      if (filterBox.open || Object.values(filters).some(Boolean)) refreshOptions();
+    }
+    state = nextState;
+    render(!archiveChanged);
+  };
+}

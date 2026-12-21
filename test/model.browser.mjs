@@ -199,3 +199,28 @@ test('a 300-game backup keeps yielding to the page while it validates legal move
   await open(page);
   assert.equal(await page.evaluate(() => stats().total), 300);
 });
+
+test('a bot reply racing Undo cannot replay a stale move or rewind a second decision', async t => {
+  const { context, open } = await browserSession(t);
+  const page = await context.newPage();
+  await open(page);
+  const result = await page.evaluate(async () => {
+    await store.startGame({ playerColor: 'w', level: club });
+    const id = store.state.active.id;
+    await store.playMove(id, 0, 'c2c4');
+    await store.playMove(id, 1, 'e7e5');
+    await store.playMove(id, 2, 'b1c3');
+    const revision = store.state.revision;
+    // Both commands see the same pre-reply position; IndexedDB commits the reply first.
+    const replyFirst = await Promise.allSettled([store.playMove(id, 3, 'g8f6', revision), store.undoTurn()]);
+    const firstLine = [...store.state.active.moves];
+    await store.playMove(id, 2, 'g1f3');
+    const secondRevision = store.state.revision;
+    const undoFirst = await Promise.allSettled([store.undoTurn(), store.playMove(id, 3, 'g8f6', secondRevision), store.undoTurn()]);
+    return { firstLine, finalLine: store.state.active.moves, replyFirst: replyFirst.map(r => r.status), undoFirst: undoFirst.map(r => r.status) };
+  });
+  assert.deepEqual(result.replyFirst, ['fulfilled', 'fulfilled']);
+  assert.deepEqual(result.undoFirst, ['fulfilled', 'rejected', 'rejected']);
+  assert.deepEqual(result.firstLine, ['c2c4', 'e7e5']);
+  assert.deepEqual(result.finalLine, result.firstLine);
+});

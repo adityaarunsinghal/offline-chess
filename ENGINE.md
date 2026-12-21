@@ -38,3 +38,9 @@ npm run build
 npx playwright install chromium
 node --test test/engine.browser.mjs
 ```
+
+## Offline move review
+
+The archive reviewer runs in a separate worker while Stats is open. It checks the candidate moves against chess.js and scores each legal alternative using GarboChess's move generator and evaluation. It normally compares three half-moves plus one tactical extension. If a candidate exceeds its node budget, the reviewer restarts the complete set at a shallower depth. It publishes a classification only after evaluating the complete legal set at a common depth. A deeper analysis can choose a different move.
+
+A pawn is worth 800 units on the engine's internal scale, or 100 centipawns. Equal top scores count as Best. A move within 100 centipawns counts as Good, as does a different mate distance with the same forced outcome. A larger loss, a missed mate or an avoidable mate counts as a Miss. A forced move has its own label and is excluded from the percentage denominator. These are short-search estimates for studying your games. [Reviewer source](public/engine/quality.js)

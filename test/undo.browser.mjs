@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { chromium } from '@playwright/test';
+import { preview } from 'vite';
+
+test('live Undo works before or after a reply and the new position survives reload offline', async t => {
+  const server = await preview({ logLevel: 'error', preview: { host: '127.0.0.1', port: 0 } });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const context = await browser.newContext({ viewport: { width: 320, height: 568 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  await page.goto(server.resolvedUrls.local[0]);
+  const undo = page.getByRole('button', { name: 'Undo', exact: true });
+  const square = name => page.locator('#board [data-square="' + name + '"]');
+  await square('e2').waitFor();
+  assert.equal(await undo.isDisabled(), true);
+  await square('e2').tap();
+  await square('e4').tap();
+  await page.getByText('2 plies', { exact: true }).waitFor();
+  await undo.tap();
+  await square('e2').locator('img').waitFor();
+  assert.equal(await square('e4').locator('img').count(), 0);
+  assert.equal(await page.locator('#ply-count').textContent(), '');
+  assert.equal(await undo.isDisabled(), true);
+
+  await page.getByRole('button', { name: 'Settings', exact: true }).tap();
+  await page.getByLabel('Bot move delay', { exact: true }).selectOption('1000');
+  await page.getByText('Ready offline', { exact: true }).waitFor();
+  await page.locator('#close-dialog').tap();
+  await square('d2').tap();
+  await square('d4').tap();
+  await page.getByText('1 ply', { exact: true }).waitFor();
+  await undo.tap();
+  await square('d2').locator('img').waitFor();
+  await page.waitForTimeout(1200);
+  assert.equal(await page.locator('#ply-count').textContent(), '');
+  assert.equal(await page.locator('#match-title').textContent(), 'Your move');
+  await context.setOffline(true);
+  assert.equal((await page.reload()).fromServiceWorker(), true);
+  await page.locator('#board [data-square=d2] img').waitFor();
+  assert.equal(await undo.isDisabled(), true);
+  await square('c2').tap();
+  await square('c4').tap();
+  await page.getByText('2 plies', { exact: true }).waitFor();
+  assert.equal(await page.locator('#moves .move-row').count(), 1);
+  assert.match(await page.locator('#moves .move-row').textContent(), /c4/);
+});

@@ -1,13 +1,18 @@
 import { Chess } from 'chess.js';
 import { getBotMove, cancelBotMove } from './engine.js';
 import { LEVELS, getLevel } from './levels.js';
-import { openGameStore, getStats, replayGame, prepareBackup } from './model.js';
+import { openGameStore, getStats, lastPlayerMoveIndex, replayGame, prepareBackup } from './model.js';
 import { watchInstallation, promptInstall, prepareOffline } from './install.js';
 import { botMoveDelay, moveAnimation, readPreference, savePreference } from './play-settings.js';
 import { renderActivity, renderReplay } from './insights.js';
+import { createQualityStore } from './quality-store.js';
+import { renderQualitySummary } from './quality-view.js';
+import { renderTrends } from './trends.js';
 import { animateMove, stopBoardMotion } from './motion.js';
 import './style.css';
 import './insights.css';
+import './quality.css';
+import './trends.css';
 
 const el = id => document.getElementById(id);
 const board = el('board');
@@ -22,6 +27,7 @@ const reasons = {
 };
 const iconPaths = {
   plus: '<path d="M12 5v14M5 12h14"/>',
+  undo: '<path d="m8 4-5 5 5 5m-5-5h11a6 6 0 0 1 0 12h-3"/>',
   gear: '<path d="m9.5 3-.6 2.3-2 .9-2-.8-2 3.4 1.8 1.6-.2 2.3-1.4 1.7 2 3.5 2.2-.7 1.9 1 .4 2.2h4.7l.5-2.2 2-1 2.1.7 2-3.5-1.6-1.7-.1-2.3 1.7-1.6-2-3.4-2.2.8-1.9-.9-.6-2.3z"/><circle cx="12" cy="11.7" r="3.3"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   flip: '<path d="M4 8h15m-4-4 4 4-4 4M20 16H5m4 4-4-4 4-4"/>',
@@ -62,11 +68,29 @@ let installation = {};
 let modalKind = '';
 let updateActivity;
 let activityRevision;
+let updateTrends;
 let archivePage = 0;
 let noticeTimer;
 let importRequest = 0;
 let cachedStatsGames = null;
 let statsPageRendered = -1;
+const quality = createQualityStore();
+let updateStatsQuality;
+let updateReplayQuality;
+
+function syncQualityRoute() {
+  const statsView = route() === 'stats';
+  if (statsView && store) quality.setGames(store.state.games);
+  quality.setActive(statsView && (!dialog.open || modalKind === 'replay' || modalKind === 'trends'));
+}
+
+function updateQualityViews() {
+  if (route() !== 'stats') return;
+  updateStatsQuality?.();
+  if (dialog.open && modalKind === 'replay') updateReplayQuality?.();
+  if (dialog.open && modalKind === 'trends') updateTrends?.(store.state);
+}
+quality.subscribe(updateQualityViews);
 
 function showNotice(message) {
   clearTimeout(noticeTimer);
@@ -80,12 +104,18 @@ function openDialog(title, kind, html = '', wide = false) {
   clearViewMotion();
   cancelSearch();
   modalKind = kind;
+  if (kind !== 'trends') updateTrends = null;
+  if (kind !== 'replay' && updateReplayQuality) {
+    updateReplayQuality = null;
+    quality.prioritize(null);
+  }
   el('dialog-title').textContent = title;
   dialog.classList.toggle('wide', wide);
   dialogBody.innerHTML = html;
   dialog.scrollTop = 0;
   if (!dialog.open) dialog.showModal();
   else el('close-dialog').focus({ preventScroll: true });
+  syncQualityRoute();
 }
 
 function dialogError(message) {
@@ -336,9 +366,34 @@ async function considerBot() {
   }
 }
 
+function updateUndoControl() {
+  const button = el('undo-turn');
+  button.hidden = !store?.state.active;
+  button.disabled = saving || lastPlayerMoveIndex(store?.state.active) < 0;
+}
+
+async function undoTurn() {
+  if (saving || dialog.open || lastPlayerMoveIndex(store?.state.active) < 0) return;
+  saving = true;
+  updateUndoControl();
+  cancelSearch();
+  clearViewMotion();
+  try {
+    await store.undoTurn();
+    showNotice('Move taken back.');
+  } catch (error) {
+    showNotice(error.message);
+  } finally {
+    saving = false;
+    updateUndoControl();
+    void considerBot();
+  }
+}
+
 async function movePiece(move, expectedRevision) {
   if (saving || !game) return;
   saving = true;
+  updateUndoControl();
   try {
     await playBoardMove(game.id, game.moves.length, move, expectedRevision);
     if (dialog.open) dialog.close();
@@ -347,6 +402,7 @@ async function movePiece(move, expectedRevision) {
     else showNotice(error.message);
   } finally {
     saving = false;
+    updateUndoControl();
     void considerBot();
   }
 }
@@ -542,14 +598,25 @@ function renderStats() {
   el('stats').innerHTML = `<div class="stats-header"><h1>Your record</h1><button class="button small" id="activity">${icon('trend')} Activity</button></div>
     <div class="stats-top"><div class="rating-card"><div class="kicker">Practice rating</div><div class="rating-value">${stats.rating}</div><p>${stats.provisional ? 'Provisional · ' + wordCount(stats.placementGamesRemaining,'game') + ' to establish' : 'Established on this device'}</p></div>
     <div class="summary-card"><div class="stats-numbers">${countCards}</div></div></div>
-    <div class="stats-columns"><div><section class="stats-card"><h2>Rating history</h2>${ratingChart(stats)}</section>
+    <div class="stats-columns"><div><section class="stats-card"><div class="section-head"><h2>Rating history</h2><button class="button small" id="open-trends">${icon('trend')} Trends</button></div>${ratingChart(stats)}</section>
+    <section class="stats-card" id="stats-quality"></section>
     <section class="stats-card"><h2>By opponent</h2><table class="stat-rows"><thead><tr><th>Opponent</th><th class="num">Wins</th><th class="num">Draws</th><th class="num">Losses</th></tr></thead><tbody>${rows}</tbody></table></section>
     <section class="stats-card"><h2>By color</h2><table class="stat-rows"><thead><tr><th>Your color</th><th class="num">Wins</th><th class="num">Draws</th><th class="num">Losses</th></tr></thead><tbody>${colorRows}</tbody></table></section></div>
     <div><section class="stats-card"><div class="section-head"><h2>Game history</h2><span>${wordCount(stats.total,'game')}</span></div>${historyRows.join('') || '<p class="stat-note">Finish a game to review its moves and result.</p>'}${pager}</section>
     <section class="stats-card"><h2>Device backup</h2><p class="field-note">Save your current position and game history in a JSON file.</p><div class="backup-actions"><button class="button small" id="export-backup">${icon('export')} Export backup</button><button class="button small" id="import-backup">${icon('import')} Import backup</button></div></section></div></div>`;
   el('activity').onclick = () => { openDialog('Activity', 'activity', '', true); activityRevision = store.state.archiveRevision; updateActivity = renderActivity(dialogBody, store.state); };
+  el('open-trends').onclick = () => {
+    openDialog('Trends', 'trends', '', true);
+    updateTrends = renderTrends(dialogBody, store.state, quality);
+  };
+  updateStatsQuality = renderQualitySummary(el('stats-quality'), quality);
   for (const button of el('stats').querySelectorAll('[data-review]')) {
-    button.onclick = () => { const record = state.games[Number(button.dataset.review)]; openDialog('Game review','replay','',true); renderReplay(dialogBody,record,pieceUrl); };
+    button.onclick = () => {
+      const record = state.games[Number(button.dataset.review)];
+      quality.prioritize(record);
+      openDialog('Game review', 'replay', '', true);
+      updateReplayQuality = renderReplay(dialogBody, record, pieceUrl, quality);
+    };
   }
   if (el('prev-history')) el('prev-history').onclick = () => { archivePage--; renderStats(); };
   if (el('next-history')) el('next-history').onclick = () => { archivePage++; renderStats(); };
@@ -606,7 +673,9 @@ function render() {
   if (!store) return;
   const statsView = route() === 'stats';
   if (statsView) cancelSearch();
+  syncQualityRoute();
   refreshBoard();
+  updateUndoControl();
   el('loading').hidden = true;
   el('play').hidden = statsView;
   el('stats').hidden = !statsView;
@@ -617,6 +686,7 @@ function render() {
     else el(tab+'-tab').removeAttribute('aria-current');
   }
   if (statsView) renderStats();
+  if (modalKind === 'trends' && dialog.open) updateTrends?.(store.state);
   if (modalKind === 'activity' && updateActivity && activityRevision !== store.state.archiveRevision) {
     activityRevision = store.state.archiveRevision;
     updateActivity(store.state);
@@ -627,6 +697,8 @@ function render() {
 el('app-menu').innerHTML = icon('gear');
 el('close-dialog').innerHTML = icon('close');
 el('new-game').innerHTML = icon('plus') + ' New game';
+el('undo-turn').innerHTML = icon('undo') + ' Undo';
+el('undo-turn').onclick = undoTurn;
 el('game-options').innerHTML = icon('settings') + ' Game options';
 el('new-game').onclick = newGameDialog;
 el('game-options').onclick = gameOptions;
@@ -638,6 +710,10 @@ dialog.addEventListener('close', () => {
   stopBoardMotion(dialogBody.querySelector('.pc-replay-board'));
   modalKind = '';
   updateActivity = null;
+  updateTrends = null;
+  updateReplayQuality = null;
+  quality.prioritize(null);
+  syncQualityRoute();
   importRequest++;
   void considerBot();
 });

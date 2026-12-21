@@ -1,0 +1,284 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { chromium } from '@playwright/test';
+import { createServer } from 'vite';
+
+async function session(t) {
+  const cache = await mkdtemp(path.join(tmpdir(), 'pocket-chess-quality-'));
+  t.after(() => rm(cache, { recursive: true, force: true }));
+  const server = await createServer({ configFile: false, cacheDir: cache, logLevel: 'error',
+    server: { host: '127.0.0.1', port: 0 } });
+  await server.listen();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route('**/quality-fixture', route => route.fulfill({
+    contentType: 'text/html', body: '<!doctype html><title>Move analysis test</title>',
+  }));
+  async function open() {
+    await page.goto(server.resolvedUrls.local[0] + 'quality-fixture');
+    await page.evaluate(async () => {
+      const { createQualityStore } = await import('/src/quality-store.js');
+      window.createQualityStore = createQualityStore;
+      window.calls = [];
+      window.aborted = [];
+      window.block = '';
+      window.bad = '';
+      // Gated results exercise interruption and failure at specific commit boundaries.
+      window.mockEngine = () => ({
+        async evaluateChoice(position, played, signal) {
+          calls.push({ played, position: structuredClone(position) });
+          if (played === block) await new Promise((_resolve, reject) =>
+            signal.addEventListener('abort', () => { aborted.push(played); reject(signal.reason); }, { once: true }));
+          if (played === bad) return {};
+          const kind = ({ g1f3: 'best', f3g1: 'good', e2e4: 'miss', f1c4: 'forced' })[played] ?? 'good';
+          return { kind, bestMove: played, bestSan: played, lossCp: kind === 'forced' ? null : 0,
+            depth: 2, reason: kind === 'forced' ? 'forced' : 'score' };
+        },
+        close() {},
+      });
+      window.quality = createQualityStore({ createEngine: mockEngine });
+      window.game = (id, playerColor, moves) => ({ id, playerColor, moves, result: 'loss', reason: 'resignation' });
+      window.white = game('same-id', 'w', ['g1f3', 'g8f6', 'f3g1', 'f6g8', 'e2e4', 'd7d6', 'f1c4']);
+      window.black = game('other', 'b', ['e2e4', 'a7a6', 'e4e5', 'd7d5', 'e5d6']);
+    });
+  }
+  await open();
+  return { page, open };
+}
+
+test('review priority, foreground cancellation, reload, exact input/side keys and uninterrupted attribution', async t => {
+  const { page, open } = await session(t);
+  await page.evaluate(() => {
+    quality.setGames([white, black]);
+    block = 'a7a6';
+    quality.setActive(true);
+  });
+  await page.waitForFunction(() => calls.at(-1)?.played === 'a7a6');
+  await page.evaluate(() => { block = 'f3g1'; quality.prioritize(white); });
+  await page.waitForFunction(() => calls.at(-1)?.played === 'f3g1');
+  assert.deepEqual(await page.evaluate(() => ({
+    aborted, analyzed: quality.summary().analyzed, best: quality.summary(white).best,
+    total: quality.summary().total, whitePly: quality.moveAt(white, 0)?.category, opponent: quality.moveAt(white, 1),
+  })), { aborted: ['a7a6'], analyzed: 1, best: 1, total: 6, whitePly: 'best', opponent: null });
+  await page.evaluate(() => { quality.setActive(false); });
+  assert.deepEqual(await page.evaluate(() => [quality.summary().status, aborted.at(-1)]), ['paused', 'f3g1']);
+
+  // Reopen while the next move is still computing. Only the first committed move survives.
+  await page.evaluate(() => quality.setActive(true));
+  await page.waitForFunction(() => calls.filter(c => c.played === 'f3g1').length === 2);
+  await open();
+  await page.evaluate(() => { quality.setGames([white, black]); quality.prioritize(white); quality.setActive(true); });
+  await page.waitForFunction(() => quality.summary().status === 'complete');
+  const resumed = await page.evaluate(() => ({
+    played: calls.map(c => c.played), historyBeforeNf3Back: calls[0].position.history.length,
+    historyAfterPawnMoves: calls[2].position.history.length, summary: quality.summary(),
+    blackResults: black.moves.map((_uci, i) => quality.moveAt(black, i)?.category ?? null),
+  }));
+  assert.deepEqual(resumed.played, ['f3g1', 'e2e4', 'f1c4', 'a7a6', 'd7d5']);
+  assert.equal(resumed.historyBeforeNf3Back, 2);
+  assert.equal(resumed.historyAfterPawnMoves, 0);
+  assert.deepEqual(resumed.blackResults, [null, 'good', null, 'good', null]);
+  assert.deepEqual(resumed.summary, { best: 1, good: 3, miss: 1, forced: 1, decisions: 5,
+    analyzed: 6, total: 6, pending: 0, status: 'complete', warning: '' });
+
+  // Replacement with the same ID and color but a different line, then the same line as Black.
+  await page.evaluate(() => {
+    quality.setActive(false);
+    window.replacement = game(white.id, 'w', ['d2d4', 'g8f6']);
+    quality.setGames([replacement]);
+  });
+  assert.deepEqual(await page.evaluate(() => [quality.summary().analyzed, quality.summary().total,
+    quality.summary(white).total, quality.moveAt(white, 0)]), [0, 1, 0, null]);
+  await page.evaluate(() => quality.setActive(true));
+  await page.waitForFunction(() => quality.summary().status === 'complete');
+  await page.evaluate(() => { window.asBlack = { ...replacement, playerColor: 'b' }; quality.setGames([asBlack]); });
+  await page.waitForFunction(() => quality.summary().status === 'complete');
+  assert.deepEqual(await page.evaluate(() => [calls.at(-2).played, calls.at(-1).played,
+    quality.moveAt(asBlack, 0), quality.moveAt(asBlack, 1).bestMove]), ['d2d4', 'g8f6', null, 'g8f6']);
+});
+
+test('unfinished, failed and uncommitted moves stay out of totals until a successful retry', async t => {
+  const { page } = await session(t);
+  await page.evaluate(() => {
+    bad = 'g1f3';
+    quality.setGames([black, white, { ...white, id: 'live', result: undefined }, game('no-player-ply', 'b', ['e2e4'])]);
+    quality.setActive(true);
+  });
+  await page.waitForFunction(() => quality.summary().status === 'error');
+  assert.deepEqual(await page.evaluate(() => [quality.summary().analyzed, quality.summary().pending,
+    quality.summary().total, quality.summary(white).warning !== '', quality.summary(black).status]),
+  [2, 4, 6, true, 'complete']);
+  await page.evaluate(() => {
+    window.originalPut = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === 'games') throw new DOMException('Forced storage failure', 'QuotaExceededError');
+      return originalPut.apply(this, args);
+    };
+    bad = '';
+    quality.retry();
+  });
+  await page.waitForFunction(() => quality.summary().warning.includes('save or load'));
+  assert.equal(await page.evaluate(() => quality.summary().analyzed), 2);
+  await page.evaluate(() => { IDBObjectStore.prototype.put = originalPut; quality.retry(); });
+  await page.waitForFunction(() => quality.summary().status === 'complete');
+  assert.deepEqual(await page.evaluate(() => [quality.summary().analyzed, quality.summary().warning]), [6, '']);
+});
+
+test('overlapping cache writers adopt the committed prefix, and a fresh store reuses every move', async t => {
+  const { page, open } = await session(t);
+  await page.evaluate(() => {
+    // Hold A between reading an empty cache and writing its first move.
+    window.unblock = undefined;
+    const base = mockEngine();
+    window.slow = createQualityStore({ createEngine: () => ({
+      async evaluateChoice(...args) {
+        await new Promise(resolve => { unblock = resolve; });
+        return base.evaluateChoice(...args);
+      }, close() {},
+    }) });
+    slow.setGames([white]);
+    slow.setActive(true);
+  });
+  await page.waitForFunction(() => Boolean(unblock));
+  await page.evaluate(() => { quality.setGames([white]); quality.setActive(true); });
+  await page.waitForFunction(() => quality.summary().status === 'complete');
+  await page.evaluate(() => unblock());
+  await page.waitForFunction(() => slow.summary().status === 'complete');
+  assert.equal(await page.evaluate(() => calls.length), 5);
+  await open();
+  await page.evaluate(() => { quality.setGames([white]); quality.setActive(true); });
+  await page.waitForFunction(() => quality.summary().status === 'complete');
+  assert.deepEqual(await page.evaluate(() => [calls.length, quality.summary().analyzed]), [0, 4]);
+});
+
+test('a legacy archive and a live Undo reach the real local evaluator through version 1 game records', async t => {
+  const { page, open } = await session(t);
+  const receipt = await page.evaluate(async () => {
+    const { openGameStore } = await import('/src/model.js');
+    const { LEVELS } = await import('/src/levels.js');
+    const store = await openGameStore();
+    const level = { id: LEVELS[0].id, rating: LEVELS[0].rating, name: LEVELS[0].name };
+    const legacy = { ...game('legacy', 'b', ['f2f3', 'e7e5', 'g2g4', 'd8h4']), startedAt: 1,
+      endedAt: 2, level, reason: 'checkmate', result: 'win' };
+    await store.replaceBackup(JSON.stringify({ format: 'pocket-chess', version: 1, games: [legacy], active: null }));
+    await store.startGame({ playerColor: 'w', level });
+    const id = store.state.active.id;
+    await store.playMove(id, 0, 'e2e4');
+    await store.undoTurn();
+    await store.playMove(id, 0, 'd2d4');
+    await store.resign(id, 1);
+    const before = store.exportBackup();
+    const quality = createQualityStore();
+    quality.setGames(store.state.games);
+    const started = performance.now();
+    await new Promise((resolve, reject) => {
+      quality.subscribe(() => {
+        if (quality.summary().status === 'complete') resolve();
+        if (quality.summary().warning) reject(new Error(quality.summary().warning));
+      });
+      quality.setActive(true);
+    });
+    const ms = Math.round(performance.now() - started);
+    const result = { ms, total: quality.summary().total, played: store.state.games[1].moves,
+      mate: quality.moveAt(store.state.games[0], 3), sameBackup: before === store.exportBackup() };
+    quality.close();
+    store.close();
+    return result;
+  });
+  assert.equal(receipt.total, 3);
+  assert.deepEqual(receipt.played, ['d2d4']);
+  assert.equal(receipt.sameBackup, true);
+  assert.deepEqual([receipt.mate.category, receipt.mate.bestSan], ['best', 'Qh4#']);
+  t.diagnostic('Three human plies with the real local evaluator and committed IndexedDB results: ' + receipt.ms + 'ms.');
+  await open();
+  await page.evaluate(async () => {
+    const { openGameStore } = await import('/src/model.js');
+    window.records = await openGameStore();
+    quality.setGames(records.state.games);
+    quality.setActive(true);
+  });
+  await page.waitForFunction(() => quality.summary().status === 'complete');
+  assert.deepEqual(await page.evaluate(() => [calls.length, quality.summary().analyzed, quality.moveAt(records.state.games[0], 3).bestSan]),
+    [0, 3, 'Qh4#']);
+});
+
+test('a 300-game cache hydrates verified results in batches without rerunning the engine', async t => {
+  const { page } = await session(t);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+  const receipt = await page.evaluate(async () => {
+    const { replayGame } = await import('/src/model.js');
+    const position = replayGame({ moves: [] });
+    // Anderssen–Kieseritzky, London 1851. Evaluate both sides once, then use the
+    // same verified line under 300 fixture IDs to measure cache hydration alone.
+    const moves = 'e4 e5 f4 exf4 Bc4 Qh4+ Kf1 b5 Bxb5 Nf6 Nf3 Qh6 d3 Nh5 Nh4 Qg5 Nf5 c6 g4 Nf6 Rg1 cxb5 h4 Qg6 h5 Qg5 Qf3 Ng8 Bxf4 Qf6 Nc3 Bc5 Nd5 Qxb2 Bd6 Bxg1 e5 Qxa1+ Ke2 Na6 Nxg7+ Kd8 Qf6+ Nxf6 Be7#'
+      .split(' ').map(san => position.move(san).lan);
+    const databaseName = 'archive-review-load-test';
+    const real = createQualityStore({ databaseName });
+    const completion = store => new Promise((resolve, reject) => {
+      const unsubscribe = store.subscribe(() => {
+        const summary = store.summary();
+        if (summary.warning || summary.status === 'complete') {
+          unsubscribe();
+          if (summary.warning) reject(new Error(summary.warning));
+          else resolve();
+        }
+      });
+    });
+    real.setGames([game('w', 'w', moves), game('b', 'b', moves)]);
+    const searchStart = performance.now();
+    real.setActive(true);
+    await completion(real);
+    const reviewMs = Math.round(performance.now() - searchStart);
+    real.close();
+    const records = Array.from({ length: 300 }, (_, i) => game('fixture-' + i, i % 2 ? 'b' : 'w', moves));
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open(databaseName);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction('games', 'readwrite');
+      const store = tx.objectStore('games');
+      const keys = store.getAllKeys();
+      keys.onsuccess = () => {
+        for (const key of keys.result) {
+          const [version, , color, line] = JSON.parse(key);
+          const read = store.get(key);
+          read.onsuccess = () => {
+            for (const record of records) if (record.playerColor === color) {
+              store.put(read.result, JSON.stringify([version, record.id, color, line]));
+            }
+          };
+        }
+      };
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error);
+    });
+    db.close();
+
+    const loaded = createQualityStore({ databaseName, createEngine: mockEngine });
+    let frames = 0;
+    let frame;
+    function tick() { frames++; frame = requestAnimationFrame(tick); }
+    frame = requestAnimationFrame(tick);
+    const loadStart = performance.now();
+    loaded.setGames(records);
+    loaded.setActive(true);
+    await completion(loaded);
+    const hydrateMs = Math.round(performance.now() - loadStart);
+    cancelAnimationFrame(frame);
+    const analyzed = loaded.summary().analyzed;
+    loaded.close();
+    return { analyzed, engineCallsOnLoad: calls.length, frames, hydrateMs, reviewMs };
+  });
+  assert.equal(receipt.analyzed, 6750);
+  assert.equal(receipt.engineCallsOnLoad, 0);
+  assert.ok(receipt.frames > 1);
+  t.diagnostic('Chromium at 4× renderer CPU throttling: ' + JSON.stringify(receipt));
+});

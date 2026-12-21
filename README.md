@@ -14,11 +14,21 @@ Install future releases over your existing copy to keep your games. Android remo
 
 Choose White or Black and a bot level. Tap a piece to see legal destinations. Castling, en passant, promotion and drawn positions are supported. Pocket Chess saves each half-move so you can close the app during the bot's turn and return to the board.
 
+Tap **Undo** below the board to return to the position before your last move. It also takes back the bot’s reply if one has arrived. You can undo repeatedly during an unfinished game, including after reopening it. When you play Black, the bot’s opening move stays on the board.
+
 Tap the gear in the top right to open **Settings**. **Bot move delay** sets the minimum reply time, with options from no added delay to five seconds. The engine thinks during the wait. **Move animation speed** controls how pieces slide on the board and in replay. Choose Off, Fast, Normal, Slow or System default. System default follows your device’s reduced-motion preference. Both choices are saved on the device. [Board preview](docs/board-1.1.png) · [Design references](docs/DESIGN.md)
 
 The practice rating starts at 1200. It updates after a completed game based on the result and the bot's nominal strength. The first ten games are placement games. Wins score 1, draws ½ and losses 0. The rating provides a trend for this set of opponents. It has no calibration to a FIDE, Chess.com or Lichess rating.
 
 You can review finished games a move at a time, see your win/draw/loss record by opponent and color, and follow rating and activity across weeks. A JSON backup includes both your archive and your live game. Each archived game can also be represented in standard PGN notation.
+
+### Move quality and trends
+
+**Stats → Move quality** analyzes your moves from finished games, including games from earlier releases. The local engine compares all legal alternatives at the same search depth for that decision. **Best** includes tied top moves. **Good** is within one pawn of the best estimate, or keeps the same forced-mate outcome. A **Miss** loses more than a pawn of estimated value, misses a forced mate, or allows an avoidable mate. Moves with only one legal reply appear as **Forced** and are excluded from category percentages.
+
+Open **Game history → Review**, then tap a move in the score sheet or step through the board. For a good move or a miss, the review gives the engine’s preferred move in standard chess notation. The coverage line shows how many of your moves have been analyzed. Analysis pauses when you return to the live board and resumes from saved results when you open Stats. Game backups carry the moves so another installation can rebuild the analysis offline.
+
+Open **Stats → Trends** beside Rating history to chart any of 23 metrics over 7 days, 30 days or all time. Choose a statistic and tap the chart to inspect a date. For game and move metrics, expand **Game filters** to narrow results by color, opponent, opening or weekday. Your rating and streak histories follow the whole record. Move-quality percentages use analyzed decisions, and missing analysis appears as a gap.
 
 ## Build from source
 
