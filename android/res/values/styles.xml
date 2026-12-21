@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="launcher_background">#F3F5F6</color>
-    <style name="ChessTheme" parent="android:style/Theme.Material.NoActionBar">
+    <!-- Light by day and, from Android 10, dark by night (values-night-v29). WebView reports the
+         lightness of this theme to the page as prefers-color-scheme. -->
+    <style name="ChessBase" parent="android:style/Theme.Material.Light.NoActionBar" />
+    <style name="ChessTheme" parent="ChessBase">
         <item name="android:statusBarColor">#152438</item>
         <item name="android:navigationBarColor">#152438</item>
         <item name="android:windowBackground">#152438</item>

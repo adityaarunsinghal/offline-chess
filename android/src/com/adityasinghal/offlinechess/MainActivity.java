@@ -5,8 +5,22 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.res.AssetManager;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.ColorFilter;
+import android.graphics.Insets;
+import android.graphics.Paint;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.drawable.Drawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.ServiceWorkerClient;
@@ -18,7 +32,10 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 import android.widget.Toast;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
@@ -49,6 +66,32 @@ public final class MainActivity extends Activity {
     private static final String START = "https://" + HOST + "/index.html";
     private static final int IMPORT = 31;
     private static final int EXPORT = 32;
+    // The page's own colours in its light and its dark theme: the header band, which sits under
+    // the status bar, and the page background. Keep them in step with the page's style sheet.
+    private static final int LIGHT_HEADER_COLOR = 0xFF152438;
+    private static final int LIGHT_PAGE_COLOR = 0xFFF3F5F6;
+    private static final int DARK_HEADER_COLOR = 0xFF1B2F4B;
+    private static final int DARK_PAGE_COLOR = 0xFF0B121C;
+    // Where the theme the page last reported is kept between launches.
+    private static final String APPEARANCE = "appearance";
+    private static final String THEME = "theme";
+    // Android Back dismisses the same modal that Escape dismisses in the browser.
+    private static final String DISMISS_DIALOG = "(() => { const d = document.querySelector('dialog[open]');"
+        + "if (!d) return false;"
+        + "if (d.dispatchEvent(new Event('cancel',{cancelable:true}))) d.close();"
+        + "return true; })()";
+    // Reports whenever a dialog opens or closes, so Back is only intercepted while one is open.
+    private static final String WATCH_DIALOGS = "(() => { if (window.__offlineChessBack) return;"
+        + "window.__offlineChessBack = true; let last;"
+        + "const report = () => { const open = Boolean(document.querySelector('dialog[open]'));"
+        + "if (open !== last) { last = open; PocketChessAndroid.setDialogOpen(open); } };"
+        + "new MutationObserver(report).observe(document.documentElement,"
+        + "{subtree:true,attributes:true,attributeFilter:['open']});"
+        + "report(); })()";
+    private final SystemBarBackdrop backdrop = new SystemBarBackdrop();
+    private boolean darkPage;
+    private boolean dialogOpen;
+    private BackCallback backCallback;
     private WebView board;
     private ValueCallback<Uri[]> fileInput;
     private File pendingExport;
@@ -61,7 +104,14 @@ public final class MainActivity extends Activity {
         pendingExport = new File(getCacheDir(), "pending-export");
         exportInProgress = state != null && state.getBoolean("exportInProgress");
         board = new WebView(this);
-        setContentView(board);
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackground(backdrop);
+        frame.addView(board);
+        if (Build.VERSION.SDK_INT >= 30) frame.setOnApplyWindowInsetsListener(this::fitSystemBars);
+        setContentView(frame);
+        // The page reports its theme once it has loaded. Until then, show the one it last reported.
+        darkPage = "dark".equals(getSharedPreferences(APPEARANCE, MODE_PRIVATE).getString(THEME, null));
+        colorSystemBars();
         boolean debug = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
         WebView.setWebContentsDebuggingEnabled(debug);
         WebSettings settings = board.getSettings();
@@ -72,6 +122,8 @@ public final class MainActivity extends Activity {
         settings.setBlockNetworkLoads(true);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setSafeBrowsingEnabled(false);
+        // The page has its own dark theme, so WebView must never darken it by algorithm.
+        if (Build.VERSION.SDK_INT >= 33) settings.setAlgorithmicDarkeningAllowed(false);
         CookieManager.getInstance().setAcceptCookie(false);
         // Serve only APK resources. Both clients return a denial for all other origins.
         // Cache Storage belongs to the browser edition; APK upgrades read the new bundle.
@@ -95,6 +147,19 @@ public final class MainActivity extends Activity {
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 return !isBundled(request.getUrl());
             }
+            @Override
+            public void onPageStarted(WebView view, String url, Bitmap icon) {
+                dialogOpen = false;
+                interceptBackWhenNeeded();
+            }
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                view.evaluateJavascript(WATCH_DIALOGS, null);
+            }
+            @Override
+            public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+                interceptBackWhenNeeded();
+            }
         });
         board.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -117,8 +182,97 @@ public final class MainActivity extends Activity {
                 return true;
             }
         });
-        board.addJavascriptInterface(new BackupActions(), "PocketChessAndroid");
+        board.addJavascriptInterface(new PageBridge(), "PocketChessAndroid");
+        if (Build.VERSION.SDK_INT >= 33) backCallback = new BackCallback(this, this::dismissOrLeave);
         board.loadUrl(START);
+    }
+
+    // From Android 15 the window reaches behind the status bar, the navigation bar and any display
+    // cutout. Padding the frame keeps the page clear of them whatever the WebView version. The
+    // insets go on to the WebView as zero, so one that maps them to CSS safe areas adds nothing.
+    private WindowInsets fitSystemBars(View frame, WindowInsets insets) {
+        int bars = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
+        Insets edge = insets.getInsets(bars);
+        Insets keyboard = insets.getInsets(WindowInsets.Type.ime());
+        frame.setPadding(edge.left, edge.top, edge.right, Math.max(edge.bottom, keyboard.bottom));
+        backdrop.setStatusBarHeight(edge.top);
+        return new WindowInsets.Builder(insets)
+            .setInsets(bars | WindowInsets.Type.ime(), Insets.NONE)
+            .setDisplayCutout(null)
+            .build();
+    }
+
+    // The status bar area takes the header colour with light icons. The navigation bar area takes
+    // the page colour, with dark icons on the light theme and light icons on the dark one. The
+    // WebView shows the same colour until the page has painted.
+    private void colorSystemBars() {
+        Window window = getWindow();
+        int headerColor = darkPage ? DARK_HEADER_COLOR : LIGHT_HEADER_COLOR;
+        int pageColor = darkPage ? DARK_PAGE_COLOR : LIGHT_PAGE_COLOR;
+        backdrop.setColors(headerColor, pageColor);
+        board.setBackgroundColor(pageColor);
+        if (Build.VERSION.SDK_INT >= 35) {
+            // The bars are transparent and the backdrop shows through, without the system's scrim.
+            window.setNavigationBarColor(Color.TRANSPARENT);
+            window.setNavigationBarContrastEnforced(false);
+        } else {
+            window.setStatusBarColor(headerColor);
+            window.setNavigationBarColor(pageColor);
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController icons = window.getInsetsController();
+            if (icons != null) {
+                icons.setSystemBarsAppearance(darkPage ? 0 : WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+            }
+        } else {
+            View decor = window.getDecorView();
+            int flags = decor.getSystemUiVisibility()
+                & ~(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+            decor.setSystemUiVisibility(darkPage ? flags : flags | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        }
+    }
+
+    /** What shows behind the system bars: the header colour at the top, the page colour elsewhere. */
+    private static final class SystemBarBackdrop extends Drawable {
+        private final Paint paint = new Paint();
+        private int statusBarHeight;
+        private int headerColor = LIGHT_HEADER_COLOR;
+        private int pageColor = LIGHT_PAGE_COLOR;
+
+        void setStatusBarHeight(int height) {
+            if (height == statusBarHeight) return;
+            statusBarHeight = height;
+            invalidateSelf();
+        }
+
+        void setColors(int header, int page) {
+            if (header == headerColor && page == pageColor) return;
+            headerColor = header;
+            pageColor = page;
+            invalidateSelf();
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            Rect bounds = getBounds();
+            paint.setColor(pageColor);
+            canvas.drawRect(bounds, paint);
+            paint.setColor(headerColor);
+            canvas.drawRect(bounds.left, bounds.top, bounds.right, bounds.top + statusBarHeight, paint);
+        }
+
+        @Override
+        public void setAlpha(int alpha) { }
+
+        @Override
+        public void setColorFilter(ColorFilter filter) { }
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.OPAQUE;
+        }
     }
 
     private static boolean isBundled(Uri url) {
@@ -173,7 +327,32 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private final class BackupActions {
+    /** What the page can ask of the Activity, as window.PocketChessAndroid. */
+    private final class PageBridge {
+        // The page calls this with the theme it shows, 'light' or 'dark', at startup and on every
+        // change. Any other value is ignored.
+        @JavascriptInterface
+        public void setTheme(String theme) {
+            final boolean dark = "dark".equals(theme);
+            if (!dark && !"light".equals(theme)) return;
+            runOnUiThread(() -> {
+                if (dark == darkPage || isDestroyed()) return;
+                darkPage = dark;
+                getSharedPreferences(APPEARANCE, MODE_PRIVATE).edit()
+                    .putString(THEME, dark ? "dark" : "light").apply();
+                colorSystemBars();
+            });
+        }
+
+        // Called by the dialog watcher the Activity adds to the page, not by the page's own code.
+        @JavascriptInterface
+        public void setDialogOpen(boolean open) {
+            runOnUiThread(() -> {
+                dialogOpen = open;
+                interceptBackWhenNeeded();
+            });
+        }
+
         @JavascriptInterface
         public void saveFile(String filename, String mimeType, String text) {
             runOnUiThread(() -> {
@@ -257,22 +436,51 @@ public final class MainActivity extends Activity {
         });
     }
 
+    // Android 12 and earlier deliver Back here. Later releases use the callback below instead.
     @Override
     public void onBackPressed() {
-        // Android Back dismisses the same modal that Escape dismisses in the browser.
-        String dismiss = "(() => { const d = document.querySelector('dialog[open]');"
-            + "if (!d) return false;"
-            + "if (d.dispatchEvent(new Event('cancel',{cancelable:true}))) d.close();"
-            + "return true; })()";
-        board.evaluateJavascript(dismiss, handled -> {
+        dismissOrLeave();
+    }
+
+    // Back closes an open dialog first and leaves the app otherwise.
+    private void dismissOrLeave() {
+        if (board == null || isDestroyed()) return;
+        board.evaluateJavascript(DISMISS_DIALOG, handled -> {
             if ("true".equals(handled)) return;
             if (board.canGoBack()) board.goBack();
             else super.onBackPressed();
         });
     }
 
+    // From Android 13 a Back handler has to be registered before the gesture starts. It is only
+    // registered while the page has something to go back from, so the rest of the time the
+    // system handles Back itself and can preview leaving the app.
+    private void interceptBackWhenNeeded() {
+        if (backCallback != null && !isDestroyed()) backCallback.intercept(dialogOpen || board.canGoBack());
+    }
+
+    /** Android 13 and later. Kept in its own class so earlier releases never load these types. */
+    private static final class BackCallback {
+        private final OnBackInvokedDispatcher dispatcher;
+        private final OnBackInvokedCallback callback;
+        private boolean registered;
+
+        BackCallback(Activity activity, Runnable onBack) {
+            dispatcher = activity.getOnBackInvokedDispatcher();
+            callback = onBack::run;
+        }
+
+        void intercept(boolean wanted) {
+            if (wanted == registered) return;
+            if (wanted) dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+            else dispatcher.unregisterOnBackInvokedCallback(callback);
+            registered = wanted;
+        }
+    }
+
     @Override
     protected void onDestroy() {
+        if (backCallback != null) backCallback.intercept(false);
         if (fileInput != null) fileInput.onReceiveValue(null);
         files.shutdown();
         if (board != null) board.destroy();

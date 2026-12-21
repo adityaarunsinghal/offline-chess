@@ -12,7 +12,7 @@ For a portable copy, export a JSON backup inside the app, choose a folder such a
 
 ## Build
 
-Use Node.js 22.12 or newer, a JDK 17 or newer, and the Android SDK with platform 34 and build-tools 34.0.0. The build script supports macOS and Linux. It recognizes the usual Android SDK directories and Homebrew's JDK. For other installations, set `JAVA_HOME` and `ANDROID_SDK_ROOT` to the corresponding directories. Recent JDKs print deprecation and native-access warnings from `javac` and `apksigner`; the build still completes. To add the SDK components to an existing installation, run `sdkmanager "platforms;android-34" "build-tools;34.0.0"`.
+Use Node.js 22.12 or newer, a JDK 17 or newer, and the Android SDK with platform 36 and build-tools 36.0.0. The build script supports macOS and Linux. It recognizes the usual Android SDK directories and Homebrew's JDK. For other installations, set `JAVA_HOME` and `ANDROID_SDK_ROOT` to the corresponding directories. Recent JDKs print deprecation and native-access warnings from `javac` and `apksigner`; the build still completes. To add the SDK components to an existing installation, run `sdkmanager "platforms;android-36" "build-tools;36.0.0"`.
 
 ```sh
 npm ci
@@ -22,9 +22,41 @@ npm run android
 
 The release APK appears in `.local/releases/offline-chess-<version>.apk`. To package without signing, for a store or a reproducibility check that applies its own signature, run `npm run android -- --unsigned`. That build needs no signing key and writes `offline-chess-<version>-unsigned.apk`. The script compiles the native Activity, bundles the current `dist/`, aligns and signs the APK, and checks its signature, package ID and requested permissions. Run the web build again after changing the game.
 
-The minimum Android API is 26 (Android 8). The web bundle targets Chromium 100 or later. A recent Android System WebView is required. The release targets API 34. The application ID is `com.adityasinghal.offlinechess`. Its assets use the persistent virtual origin `https://appassets.androidplatform.net/` inside WebView. Android serves those URLs directly from the APK while blocking network loads. The native edition opens the bundled version immediately on launch and skips service worker installation. Games stay in the app's local IndexedDB.
+The minimum Android API is 26 (Android 8). The web bundle targets Chromium 100 or later. A recent Android System WebView is required. The release targets API 36 (Android 16), the level Google Play requires of new apps and updates. The application ID is `com.adityasinghal.offlinechess`. Its assets use the persistent virtual origin `https://appassets.androidplatform.net/` inside WebView. Android serves those URLs directly from the APK while blocking network loads. The native edition opens the bundled version immediately on launch and skips service worker installation. Games stay in the app's local IndexedDB.
+
+From Android 15 the system draws an app that targets API 35 or later edge to edge, and target 36 cannot opt out. The Activity therefore pads the WebView by the status bar, navigation bar and display cutout, and hides those insets from the page, so the page lays out the same way on every WebView version and `env(safe-area-inset-*)` stays 0. The status bar area takes the colour of the page's header band, with light icons, and the navigation bar area the colour of the page background, with icons that contrast. The page reports which theme it shows with `window.PocketChessAndroid.setTheme('light')` or `setTheme('dark')`; any other value is ignored, and the last theme is remembered for the first frame of the next launch. The four colours are constants in `MainActivity.java` and must match the page's style sheet. From Android 10, `prefers-color-scheme` in the page follows the device's dark setting, and WebView's own darkening of pages is switched off. Back closes an open dialog first and leaves the app otherwise, through `OnBackInvokedCallback` from Android 13 and through `onBackPressed` before that.
 
 The app was named Pocket Chess through release 1.2.0 and used the application ID `io.pocketchess.offline`. Android treats Offline Chess as a different app, so it installs beside Pocket Chess and starts with an empty record. A backup exported from Pocket Chess imports into Offline Chess. The signing key file and alias, the `POCKET_CHESS_SIGNING_DIR` variable, and the database, cache, preference and backup-format identifiers keep the earlier name. Renaming the backup format would stop those exported files from importing, and renaming the others would strand the saved games of a browser install.
+
+## Google Play
+
+Google Play takes an Android App Bundle instead of an APK. Build one from the same sources and the same signing directory.
+
+```sh
+npm ci
+npm run build
+npm run android -- --bundle
+```
+
+The bundle appears in `.local/releases/offline-chess-<version>.aab`; upload that file to a release in Play Console. GitHub releases keep the APK from `npm run android`. The bundle build needs `bundletool` on the `PATH` (`brew install bundletool`), or `BUNDLETOOL` set to its executable or to a downloaded `bundletool-all.jar`. The script packs one base module with the manifest, code, resources and `dist/` of the APK, signs it with `jarsigner`, runs `bundletool validate`, and checks the package ID, version code, target API and requested permissions in the bundle's manifest.
+
+To run the bundle on an emulator before uploading, let `bundletool` build the single APK a device would receive.
+
+```sh
+bundletool build-apks --mode=universal --bundle=.local/releases/offline-chess-<version>.aab \
+  --output=/tmp/offline-chess.apks --ks=<signing-dir>/pocket-chess.p12 --ks-key-alias=pocket-chess \
+  --ks-pass=file:<signing-dir>/password
+unzip -o /tmp/offline-chess.apks universal.apk -d /tmp
+adb -s <emulator-serial> install -r /tmp/universal.apk
+```
+
+### One signing key for GitHub and Play
+
+Android installs an update over an app only when the application ID and the signing certificate match and the version code is not lower ([App updates](https://developer.android.com/google/play/app-updates)). Play signs what it serves with the app signing key held by Play App Signing, and for a new app Google generates that key unless told otherwise. An install from Play would then carry a different certificate from the GitHub APK, and neither could update the other.
+
+To keep one identity, give Play a copy of the existing release key. Google's [Play App Signing help](https://support.google.com/googleplay/android-developer/answer/9842756) describes this for a new app as the optional step **Change key** on the Play app signing page, where you "provide a copy of your app signing key by following the instructions"; the Console's instructions encrypt the private key from `pocket-chess.p12` (alias `pocket-chess`) with its PEPK tool for upload. This is possible only "before a release is rolled out in the open testing or production track". Play accepts custom RSA keys of 2048 bits or more; the release key is RSA 3072. The other documented route, a Google-generated key whose Play-signed universal APK is republished elsewhere, would change the certificate of the GitHub APK and strand existing installs.
+
+Play checks each uploaded bundle against the app's upload key. The bundle from `npm run android -- --bundle` is signed with the key in the signing directory. Google recommends an upload key that differs from the app signing key; if one is registered in Play Console, keep it in its own directory under the same file names and alias, and build the bundle with `POCKET_CHESS_SIGNING_DIR` pointing there. Keep building the APK with the release key.
 
 ## Release identity
 
@@ -59,5 +91,7 @@ npm run android -- --debug
 ```
 
 The QA APK appears at `.local/releases/offline-chess-<version>-qa.apk`. It uses `com.adityasinghal.offlinechess.qa`, a separate key, and separate app data. The release package disables WebView debugging.
+
+Check a release on an Android 16 (API 36) image as well as an older one such as API 34. On each, look at the app in portrait and landscape with gesture and with three-button navigation: nothing of the page may sit under the status bar, the navigation bar or the cutout. Open Game options and press Back: the dialog closes and the app stays open; Back again leaves the app. With the QA build, `matchMedia('(prefers-color-scheme: dark)').matches` in WebView DevTools follows `adb -s <emulator-serial> shell cmd uimode night yes` and `no`. The API 36 emulator image garbles part of the WebView in landscape under software rendering; start that emulator with `-gpu host`.
 
 For a release smoke check, switch the emulator to airplane mode before installing, install the release APK, launch it, and make a move. Reopen it after a force-stop to verify saved play. Export a JSON backup to Downloads and select that file in the Android import picker. To check an update, install the higher-version release over the old package using `adb -s <emulator-serial> install -r <new.apk>` and reopen the existing game.
