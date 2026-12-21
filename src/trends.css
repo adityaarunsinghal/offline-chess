@@ -1,5 +1,5 @@
 .pc-trends {
-  --trend-blue: var(--cobalt);
+  --trend-blue: var(--mark);
   display: grid;
   gap: .75rem;
 }
@@ -134,7 +134,7 @@
   min-width: 44px;
   min-height: 44px;
   padding: 0;
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-line);
   border-radius: 3px;
   color: var(--cobalt-dark);
   background: var(--wash);
@@ -165,7 +165,7 @@
   right: 12px;
   width: 12px;
   height: 8px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m1 1.5 5 5 5-5' fill='none' stroke='%232a4368' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-image: var(--chevron);
 }
 .pc-trend-filters[open] .pc-trend-toggle::after { transform: rotate(180deg); }
 .pc-trend-filter-grid {

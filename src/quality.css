@@ -28,13 +28,13 @@
   overflow-wrap: anywhere;
 }
 .pc-quality-best .pc-quality-count { color: var(--cobalt-dark); }
-.pc-quality-miss .pc-quality-count { color: #9d321f; }
+.pc-quality-miss .pc-quality-count { color: var(--danger-ink); }
 .pc-quality-share, .pc-quality-coverage, .pc-quality-method-copy, .pc-quality-warning {
   font-size: .8rem;
   color: var(--muted);
   line-height: 1.45;
 }
-.pc-quality-warning { color: #9d321f; margin-top: .45rem; }
+.pc-quality-warning { color: var(--danger-ink); margin-top: .45rem; }
 .pc-quality-retry { margin-top: .4rem; }
 .pc-quality-method { margin-top: .6rem; border-top: 1px solid var(--line); }
 .pc-quality-method-title {
@@ -57,11 +57,11 @@
   right: 12px;
   width: 12px;
   height: 8px;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m1 1.5 5 5 5-5' fill='none' stroke='%232a4368' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat center / 12px 8px;
+  background: var(--chevron) no-repeat center / 12px 8px;
 }
 .pc-quality-method[open] .pc-quality-method-title::after { transform: rotate(180deg); }
 .pc-quality-method-copy + .pc-quality-method-copy { margin-top: .4rem; }
-.pc-replay-quality { margin-top: 1rem; padding-top: .7rem; border-top: 2px solid var(--ink); }
+.pc-replay-quality { margin-top: 1rem; padding-top: .7rem; border-top: 2px solid var(--rule); }
 .pc-replay-quality .pc-quality-heading { font-size: 1.4rem; line-height: 1.15; }
 .pc-replay-quality .pc-quality-count { font-size: 1.7rem; }
 .pc-selected-quality {
@@ -73,7 +73,7 @@
 }
 .pc-selected-quality[data-rating] { font-variant-numeric: tabular-nums; }
 .pc-selected-quality[data-rating="best"], .pc-selected-quality[data-rating="good"] { color: var(--cobalt-dark); }
-.pc-selected-quality[data-rating="miss"] { color: #9d321f; }
+.pc-selected-quality[data-rating="miss"] { color: var(--danger-ink); }
 @media (min-width: 700px), (min-width: 530px) and (max-height: 535px) {
   .pc-replay:has(.pc-replay-quality) {
     grid-template-areas: "intro intro" "board caption" "board selected" "board controls" "board notation" "board footer" "quality quality";

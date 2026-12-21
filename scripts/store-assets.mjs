@@ -36,7 +36,8 @@ const origin = 'http://127.0.0.1:' + server.httpServer.address().port + '/';
 const browser = await chromium.launch();
 try {
   // 360 x 720 CSS pixels at 2x gives 720 x 1440: inside the stores' size limits and their 2:1 shape limit.
-  const phone = { viewport: { width: 360, height: 720 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true };
+  // Light whatever this machine is set to: the sixth screenshot chooses Dark in Settings itself.
+  const phone = { viewport: { width: 360, height: 720 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, colorScheme: 'light' };
 
   async function open(active) {
     const context = await browser.newContext(phone);
@@ -109,6 +110,17 @@ try {
   await save(page, '5.png');
   await page.context().close();
 
+  // 6. The same board at night, with Dark chosen in Settings the way a player chooses it.
+  page = await open(middlegame);
+  await page.locator('#app-menu').tap();
+  await page.getByLabel('Appearance', { exact: true }).selectOption('dark');
+  await page.locator('#close-dialog').tap();
+  await page.locator('#board-tab').tap();
+  if (pieceSquare) await page.locator('#board [data-square="' + pieceSquare + '"]').tap();
+  await settle(page);
+  await save(page, '6.png');
+  await page.context().close();
+
   // The feature graphic borrows the app's own fonts, emblem and first screenshot.
   const context = await browser.newContext({ viewport: { width: 1024, height: 500 }, deviceScaleFactor: 1 });
   page = await context.newPage();
@@ -137,4 +149,4 @@ try {
   await browser.close();
   await server.close();
 }
-console.log('Wrote 5 phone screenshots and the feature graphic to ' + path.relative(root, images));
+console.log('Wrote 6 phone screenshots and the feature graphic to ' + path.relative(root, images));

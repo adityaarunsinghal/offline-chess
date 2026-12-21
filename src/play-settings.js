@@ -18,8 +18,19 @@ export const moveAnimation = {
   ],
 };
 
+// public/theme-boot.js reads this choice before the first paint, by the same stored name.
+export const appearance = {
+  key: 'appearance',
+  label: 'Appearance',
+  defaultValue: 'system',
+  options: [['system', 'System default'], ['light', 'Light'], ['dark', 'Dark']],
+};
+
 const storagePrefix = 'pocket-chess-';
 const sessionOnly = new Map();
+
+/** The name a setting is stored under on the device. */
+export const storageKey = setting => storagePrefix + setting.key;
 
 export function readPreference(setting) {
   let value = sessionOnly.get(setting.key);

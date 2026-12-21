@@ -9,11 +9,12 @@ const reasons = {
   'fifty-move': 'Fifty-move rule',
 };
 const colorNames = { w: 'White', b: 'Black' };
-// The board's own colors from style.css: last move, check, selection and ink.
-const AMBER = { light: 'rgb(244, 217, 146)', dark: 'rgb(215, 184, 111)' };
-const VERMILION = 'rgb(231, 128, 104)';
-const SELECTED = 'rgb(185, 204, 246)';
-const COBALT_DARK = '23, 62, 151';
+// The board's own colors, by their names in style.css, so the sequence follows the theme:
+// last move, check, selection and its ring. The loss fades toward the board's ink.
+const AMBER = { light: 'var(--last-light)', dark: 'var(--last-dark)' };
+const VERMILION = 'var(--check)';
+const SELECTED = 'var(--selected)';
+const RING = 'var(--board-ring)';
 const INK = [21, 36, 56];
 
 function escapeHtml(value) {
@@ -108,6 +109,12 @@ function rings(a, b) {
   return Math.max(Math.abs((a >> 3) - (b >> 3)), Math.abs((a & 7) - (b & 7)));
 }
 
+// The ink the theme gives the board, as numbers to blend with. Falls back to the light theme's.
+function boardInk(board) {
+  const hex = /^#([0-9a-f]{6})$/i.exec(getComputedStyle(board).getPropertyValue('--board-ink').trim())?.[1];
+  return hex ? [0, 2, 4].map(at => parseInt(hex.slice(at, at + 2), 16)) : INK;
+}
+
 function blend(color, target, amount) {
   const from = color.match(/[\d.]+/g).slice(0, 3).map(Number);
   return 'rgb(' + from.map((value, i) => Math.round(value + (target[i] - value) * amount)).join(', ') + ')';
@@ -166,20 +173,21 @@ function animateResult(board, record, unit, lead, animations) {
     // The board drains toward your king, which falls last and stays down.
     const step = .2;
     const reach = Math.max(...cells.map((_, i) => rings(i, playerKing)));
+    const ink = boardInk(board);
     cells.forEach((cell, i) => {
       const ring = rings(i, playerKing);
-      if (ring) play(cell, { backgroundColor: [resting[i], blend(resting[i], INK, .34)] }, (reach - ring) * step, 1.4);
+      if (ring) play(cell, { backgroundColor: [resting[i], blend(resting[i], ink, .34)] }, (reach - ring) * step, 1.4);
       else play(cell, { backgroundColor: [resting[i], VERMILION] }, reach * step, 1.2);
     });
     topple(playerKing, reach * step * .5, 1.9);
     beats = reach * step + 1.9;
   } else {
     // A draw marks both kings alike, once, in the cobalt of a selected square.
-    const ring = alpha => `inset 0 0 0 3px rgba(${COBALT_DARK}, ${alpha})`;
+    const ring = 'inset 0 0 0 3px ' + RING, noRing = 'inset 0 0 0 3px transparent';
     for (const index of [playerKing, botKing]) {
       play(cells[index], {
         backgroundColor: [resting[index], SELECTED, SELECTED, resting[index]],
-        boxShadow: [ring(0), ring(1), ring(1), ring(0)],
+        boxShadow: [noRing, ring, ring, noRing],
         offset: [0, .3, .65, 1],
       }, 0, 1.9, 'ease-in-out');
     }

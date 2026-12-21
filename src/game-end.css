@@ -3,12 +3,12 @@ dialog[data-kind="game-end"] {
   width: min(94vw, 372px);
   margin-bottom: max(10px, env(safe-area-inset-bottom));
 }
-dialog[data-kind="game-end"]::backdrop { background: #0d1b3057; }
+dialog[data-kind="game-end"]::backdrop { background: var(--backdrop-soft); }
 dialog[data-kind="game-end"].pc-end-settling { pointer-events: none; }
 /* The band repeats the board's own colors: amber for a move that landed, vermilion for check. */
 dialog[data-kind="game-end"] .dialog-head { box-shadow: inset 0 -4px 0 var(--board-dark); }
 dialog[data-kind="game-end"]:has([data-result="win"]) .dialog-head { box-shadow: inset 0 -4px 0 var(--last-light); }
-dialog[data-kind="game-end"]:has([data-result="loss"]) .dialog-head { box-shadow: inset 0 -4px 0 #e78068; }
+dialog[data-kind="game-end"]:has([data-result="loss"]) .dialog-head { box-shadow: inset 0 -4px 0 var(--check); }
 dialog[data-kind="game-end"] #dialog-body { padding-block: 13px 15px; }
 
 .pc-end { font-variant-numeric: tabular-nums; }
@@ -40,13 +40,13 @@ dialog[data-kind="game-end"] #dialog-body { padding-block: 13px 15px; }
   background: var(--wash);
 }
 .pc-end-delta[data-trend="up"] { color: var(--cobalt-dark); background: var(--blue-wash); }
-.pc-end-delta[data-trend="down"] { color: #9d321f; background: #fbe6df; }
+.pc-end-delta[data-trend="down"] { color: var(--danger-ink); background: var(--danger-wash); }
 .pc-end-caption { margin-top: 3px; color: var(--muted); font-size: .8rem; line-height: 1.35; }
 .pc-end-stats {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   margin: 11px 0 0;
-  border-top: 2px solid var(--ink);
+  border-top: 2px solid var(--rule);
 }
 .pc-end-stats > div { min-width: 0; padding: 6px 0 5px; border-bottom: 1px solid var(--line); }
 .pc-end-stats > div:nth-child(even) { padding-left: 11px; border-left: 1px solid var(--line); }

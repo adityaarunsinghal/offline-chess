@@ -3,7 +3,8 @@ import { getBotMove, cancelBotMove } from './engine.js';
 import { LEVELS, getLevel } from './levels.js';
 import { openGameStore, getStats, lastPlayerMoveIndex, replayGame, prepareBackup, MAX_BACKUP_BYTES } from './model.js';
 import { watchInstallation, promptInstall, prepareOffline } from './install.js';
-import { botMoveDelay, moveAnimation, readPreference, savePreference } from './play-settings.js';
+import { appearance, botMoveDelay, moveAnimation, readPreference, savePreference } from './play-settings.js';
+import { applyAppearance, watchAppearance } from './theme.js';
 import { renderActivity, renderReplay } from './insights.js';
 import { createQualityStore } from './quality-store.js';
 import { renderQualitySummary } from './quality-view.js';
@@ -604,7 +605,7 @@ function gameOptions() {
 
 // `returnTo` names the About text the player has just come back from.
 function openSettings(returnTo) {
-  const settings = [botMoveDelay, moveAnimation];
+  const settings = [botMoveDelay, moveAnimation, appearance];
   const fields = settings.map(setting => {
     const options = setting.options.map(([value, label]) => `<option value="${value}">${label}</option>`).join('');
     return `<div class="timing-field"><label class="field-label" for="${setting.key}">${setting.label}</label>
@@ -615,7 +616,9 @@ function openSettings(returnTo) {
     const control = el(setting.key);
     control.value = readPreference(setting);
     control.onchange = () => {
-      if (!savePreference(setting, control.value)) dialogError('This preference will last until you close the app. Device storage is unavailable.');
+      const saved = savePreference(setting, control.value);
+      if (setting === appearance) applyAppearance();
+      if (!saved) dialogError('This preference will last until you close the app. Device storage is unavailable.');
     };
   }
   installControls();
@@ -876,6 +879,7 @@ document.addEventListener('visibilitychange', () => {
   else if (store) store.refresh().then(render).catch(error => showNotice(error.message));
 });
 watchInstallation(status => { installation = status; if (modalKind === 'app') installControls(); });
+watchAppearance();
 
 async function boot() {
   store = await openGameStore();
