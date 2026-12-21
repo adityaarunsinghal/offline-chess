@@ -11,12 +11,14 @@ import { renderQualitySummary } from './quality-view.js';
 import { renderTrends } from './trends.js';
 import { animateMove, stopBoardMotion } from './motion.js';
 import { createGameEnd } from './game-end.js';
+import { choosePromotion } from './promotion.js';
 import { aboutDocuments, renderAbout, renderAboutDocument } from './about.js';
 import './style.css';
 import './insights.css';
 import './quality.css';
 import './trends.css';
 import './game-end.css';
+import './promotion.css';
 import './about.css';
 
 const el = id => document.getElementById(id);
@@ -469,6 +471,8 @@ async function movePiece(move, expectedRevision) {
     if (dialog.open) dialog.close();
     gameEnd.show(id);
   } catch (error) {
+    // The promotion chooser gives way to the board and the reason.
+    if (dialog.open && modalKind === 'promote') dialog.close();
     if (dialog.open) dialogError(error.message);
     else showNotice(error.message);
   } finally {
@@ -486,12 +490,9 @@ function chooseSquare(square) {
     const revision = store.state.revision;
     if (target.promotion) {
       const from = selected;
-      openDialog('Promote your pawn', 'promote',
-        '<p class="dialog-copy">Choose a piece for ' + square + '.</p><div class="promotions">' +
-        ['q','r','b','n'].map(type => `<button data-promote="${type}"><img alt="" src="${pieceUrl(playerSide(), type)}">${pieceNames[type][0].toUpperCase() + pieceNames[type].slice(1)}</button>`).join('') + '</div>');
-      for (const button of dialogBody.querySelectorAll('[data-promote]')) button.onclick = () => {
-        void movePiece({ from, to: square, promotion: button.dataset.promote }, revision);
-      };
+      choosePromotion({ board, dialog, dialogBody, openDialog, square, color: playerSide(), pieceUrl }, promotion => {
+        void movePiece({ from, to: square, promotion }, revision);
+      });
     } else void movePiece({ from: selected, to: square }, revision);
     return;
   }

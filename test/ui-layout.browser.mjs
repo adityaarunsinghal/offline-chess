@@ -201,7 +201,10 @@ test('squares and controls on a phone are large enough to tap, with coordinates 
     await square(page, 'f8').click();
     await page.getByRole('dialog', { name: 'Promote your pawn' }).waitFor();
     await check('Promotion');
-    await page.locator('#close-dialog').click();
+    // The chooser shows no close control to a finger. A tap on the dimmed board cancels it.
+    const away = await square(page, 'c3').boundingBox();
+    await page.touchscreen.tap(away.x + away.width / 2, away.y + away.height / 2);
+    await page.getByRole('dialog').waitFor({ state: 'hidden' });
     await page.locator('#stats-tab').click();
     await page.locator('.archive-pager').waitFor();
     await check('Stats');
@@ -296,7 +299,7 @@ test('the promotion choices have their final size before their pictures arrive',
     window.promotionSizes = [];
     new MutationObserver(() => {
       const choice = document.querySelector('.promotions button');
-      if (choice) window.promotionSizes.push({ height: choice.getBoundingClientRect().height, loaded: choice.querySelector('img').complete });
+      if (choice) window.promotionSizes.push({ width: choice.getBoundingClientRect().width, height: choice.getBoundingClientRect().height, loaded: choice.querySelector('img').complete });
     }).observe(document.querySelector('#dialog-body'), { childList: true });
   });
   await square(page, 'g7').click();
@@ -305,10 +308,11 @@ test('the promotion choices have their final size before their pictures arrive',
   await queen.waitFor();
   await page.waitForFunction(() => [...document.querySelectorAll('.promotions img')].every(img => img.complete && img.naturalWidth));
   const [early] = await page.evaluate(() => window.promotionSizes);
-  const settled = (await queen.boundingBox()).height;
+  const settled = await queen.boundingBox();
   assert.equal(early.loaded, false, 'the first measurement should come before the pictures');
-  assert.ok(settled > 80, 'choice height ' + settled);
-  assert.equal(early.height, settled);
+  // A choice is a square of the board with a line for its name, and at least 48 px each way.
+  assert.ok(settled.width >= 48 && settled.height >= 48 && settled.height < 80, 'choice size ' + JSON.stringify(settled));
+  assert.deepEqual([early.width, early.height], [settled.width, settled.height]);
 });
 
 test('landscape phones stand the player strips beside a board that uses the full height', async t => {

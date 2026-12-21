@@ -521,9 +521,6 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 #install-controls h3 { font: 700 1.35rem/1.1 var(--display); }
 #install-controls .field-note { margin-bottom: 0; }
 .backup-actions:empty { display: none; }
-.promotions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; margin-top: 12px; }
-.promotions button { display: grid; min-width: 0; padding: 4px 2px 8px; border: 1px solid var(--control-line); border-radius: 2px; background: var(--piece-well); color: var(--piece-well-ink); font-size: .8rem; }
-.promotions img { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; }
 .dialog-error { margin-top: 12px; font-size: .88rem; }
 
 .stats { max-width: 975px; margin: auto; font-variant-numeric: tabular-nums; }

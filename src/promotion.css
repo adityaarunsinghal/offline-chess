@@ -1,0 +1,95 @@
+/* The promotion chooser is the app's dialog laid over the board: the four pieces on the file
+   the pawn arrives on, the queen on its square, and the rest of the board quietened.
+   promotion.js gives it the board's box and the square's place as custom properties. */
+dialog[data-kind="promote"] {
+  /* A choice is as wide as a square, and never narrower than a fingertip. On a small phone
+     the strip is therefore a little wider than its file, and stops at the board's edge. */
+  --promote-cell: max(48px, var(--promote-square, 48px));
+  /* It holds the piece at the size it has on the board, over a line for its name. A short
+     board shares its height out between the four. */
+  --promote-tile: min(max(48px, calc(var(--promote-square, 48px) + 1rem)), max(48px, calc(var(--promote-height, 100vh) / 4)));
+  --promote-strip-left: clamp(0px, calc(var(--promote-x, 0px) - var(--promote-cell) / 2), calc(100% - var(--promote-cell)));
+  position: absolute;
+  inset: var(--promote-top, 0) auto auto var(--promote-left, 0);
+  width: var(--promote-width, 0);
+  height: var(--promote-height, 0);
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+  background: transparent;
+  box-shadow: none;
+}
+dialog[data-kind="promote"]::backdrop { background: transparent; }
+dialog[data-kind="promote"] #dialog-body { position: absolute; inset: 0; padding: 0; background: var(--backdrop-soft); }
+
+/* The title still names the dialog. The close control stays for the keyboard and for screen
+   readers, and shows itself under the strip when the keyboard reaches it. */
+dialog[data-kind="promote"] .dialog-head { display: contents; }
+dialog[data-kind="promote"] #dialog-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+dialog[data-kind="promote"] #close-dialog {
+  position: absolute;
+  z-index: 1;
+  top: min(calc(4 * var(--promote-tile) + 6px), calc(100% - 48px));
+  left: calc(var(--promote-strip-left) + (var(--promote-cell) - 48px) / 2);
+  border-color: var(--button-line);
+  background: var(--paper);
+  color: var(--ink);
+  opacity: 0;
+}
+dialog[data-kind="promote"] #close-dialog:focus-visible { opacity: 1; outline-color: var(--focus); }
+
+.promotions {
+  position: absolute;
+  top: 0;
+  left: var(--promote-strip-left);
+  display: flex;
+  flex-direction: column;
+  width: var(--promote-cell);
+  background: var(--piece-well);
+  box-shadow: 0 0 0 1px var(--board-ring), 0 10px 28px var(--shadow);
+}
+.promotions button {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  height: var(--promote-tile);
+  border: 0;
+  border-radius: 0;
+  padding: 0 0 .3rem;
+  background: transparent;
+  color: var(--piece-well-ink);
+  font: 700 .72rem/1 var(--display);
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  user-select: none;
+  -webkit-user-select: none;
+}
+/* Sized before the pictures arrive. */
+.promotions img { flex: 1 1 0; width: 100%; min-height: 0; object-fit: contain; pointer-events: none; }
+/* The queen is the usual choice. She wears the board's mark for a chosen square. */
+.promotions [data-promote="q"] { background: var(--selected); box-shadow: inset 0 0 0 3px var(--board-ring); }
+.promotions button:active { background: var(--selected); }
+@media (hover: hover) {
+  .promotions button:hover { background: var(--selected); }
+}
+.promotions button:focus-visible { outline: 3px dashed var(--board-ink); outline-offset: -4px; }
+
+/* On a board the player has turned, the pawn arrives at the bottom edge. */
+.promotions[data-edge="bottom"] { top: auto; bottom: 0; flex-direction: column-reverse; }
+dialog[data-kind="promote"]:has(.promotions[data-edge="bottom"]) #close-dialog { top: auto; bottom: min(calc(4 * var(--promote-tile) + 6px), calc(100% - 48px)); }
+
+/* The chooser belongs to the board, which keeps its own colors when a system forces a palette. */
+@media (forced-colors: active) {
+  dialog[data-kind="promote"] { forced-color-adjust: none; }
+}
