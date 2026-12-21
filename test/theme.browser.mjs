@@ -388,7 +388,7 @@ test('every select in Settings and New game keeps one centered arrow in the dark
     const page = await context.newPage();
     await page.goto(server.resolvedUrls.local[0]);
     await page.locator('#board [data-square="e2"]').waitFor();
-    for (const [opener, count] of [['#app-menu', 3], ['#new-game', 1]]) {
+    for (const [opener, count] of [['#app-menu', 4], ['#new-game', 1]]) {
       await page.locator(opener).tap();
       const controls = await page.locator('#dialog[open] select').all();
       assert.equal(controls.length, count, opener);

@@ -1,5 +1,5 @@
 import { Chess } from 'chess.js';
-import { gamePgn, getStats, replayGame } from './model.js';
+import { gamePgn, getStats, openingMoves, replayGame } from './model.js';
 import { animateMove, stopBoardMotion } from './motion.js';
 import { renderQualitySummary, renderSelectedMoveQuality } from './quality-view.js';
 
@@ -62,10 +62,9 @@ function gamesInPeriod(games, days, now) {
 function repeatedOpenings(games) {
   const groups = new Map();
   for (const game of games) {
-    // White chooses the first move. Black's reply only makes sense alongside White's move.
-    const plies = game.playerColor === 'w' ? 1 : 2;
-    if (game.moves.length < plies) continue;
-    const moves = game.moves.slice(0, plies);
+    // A summary keeps these opening moves, so older games count here like any other.
+    const moves = openingMoves(game);
+    if (!moves) continue;
     const key = moves.join(' ');
     let group = groups.get(key);
     if (!group) {

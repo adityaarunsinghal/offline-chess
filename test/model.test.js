@@ -133,7 +133,7 @@ test('round-trips archive and active game; rejects corrupt backups without touch
   assert.deepEqual(getStats(restored.state), getStats(store.state));
   const revision = store.state.revision;
   const corruptions = [
-    data => { data.version = 2; },
+    data => { data.version = 3; },
     data => { delete data.games; },
     data => { data.games[0].result = 'loss'; },
     data => { data.games[0].endedAt = data.games[0].startedAt - 1; },
@@ -293,7 +293,7 @@ test('every import failure is a plain sentence that names the problem and what t
     ['[]', notABackup],
     ['null', notABackup],
     [edited(data => { data.format = 'other-chess'; }), notABackup],
-    [edited(data => { data.version = 2; }),
+    [edited(data => { data.version = 3; }),
       'This backup uses a newer format than this version of Offline Chess can read. Update the app, then import it again.'],
     [edited(data => { data.version = '1'; }), 'This backup has missing or unexpected details.' + unedited],
     [edited(data => { delete data.games; }), 'This backup has missing or unexpected details.' + unedited],

@@ -1,5 +1,5 @@
 import { setDisabledStates } from './insights.js';
-import { getStats, PLACEMENT_GAMES, replayGame, STARTING_RATING } from './model.js';
+import { getStats, openingMoves, PLACEMENT_GAMES, playerMoveCount, replayGame, STARTING_RATING } from './model.js';
 
 const DAY = 86_400_000;
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -42,6 +42,8 @@ const groups = {
   },
 };
 const metrics = Object.assign({}, ...Object.values(groups));
+/** The key of every statistic Trends can plot. */
+export const trendMetrics = Object.keys(metrics);
 const snapshotMetrics = new Set(['rating', 'peak', 'streak', 'bestStreak', 'placement']);
 const qualityKeys = ['best', 'good', 'miss', 'forced'];
 const qualityMetrics = new Set(Object.keys(groups['Move quality']));
@@ -52,8 +54,7 @@ function dayNumber(time) {
 }
 
 function openingKey(game) {
-  const plies = game.playerColor === 'w' ? 1 : 2;
-  return game.moves.length >= plies ? game.moves.slice(0, plies).join(' ') : '';
+  return openingMoves(game)?.join(' ') ?? '';
 }
 
 function chronologicalArchive(games) {
@@ -69,7 +70,7 @@ function chronologicalArchive(games) {
     bestStreak = Math.max(bestStreak, streak);
     return {
       game, day: dayNumber(game.endedAt), weekday: String(new Date(game.endedAt).getDay()),
-      opening: openingKey(game), moves: Math.floor((game.moves.length + (game.playerColor === 'w' ? 1 : 0)) / 2),
+      opening: openingKey(game), moves: playerMoveCount(game),
       rating, change, peak, streak, bestStreak, placement: Math.max(0, PLACEMENT_GAMES - index - 1),
     };
   });
@@ -159,8 +160,16 @@ function aggregate(entries, { metric = 'rating', days = 30, now = Date.now(), fi
   return { metric, first, last, buckets, step, yearsPerBucket, games, moves, analyzed, warning };
 }
 
+const orderedArchives = new WeakMap();
+
 export function buildTrend(games, options) {
-  return aggregate(chronologicalArchive(games), options);
+  let entries = orderedArchives.get(games);
+  if (!entries) {
+    entries = chronologicalArchive(games);
+    // Like the rating, the ordered record is kept only for a list that can no longer change.
+    if (Object.isFrozen(games)) orderedArchives.set(games, entries);
+  }
+  return aggregate(entries, options);
 }
 
 function element(tag, className, content) {

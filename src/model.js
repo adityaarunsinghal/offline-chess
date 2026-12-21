@@ -6,7 +6,9 @@ export const PLACEMENT_GAMES = 10;
 // The app shipped as Pocket Chess through 1.2.0. Backup, database, cache and preference
 // identifiers keep that name so earlier exported backups and browser installs stay readable.
 const BACKUP_FORMAT = 'pocket-chess';
-const BACKUP_VERSION = 1;
+// Version 2 adds summaries: older finished games stored without their moves. A record with
+// no summary is still written as version 1, which Pocket Chess and Offline Chess 1.3.0 read.
+const BACKUP_VERSION = 2;
 // Far above any real archive (an export is a few hundred bytes per game), and low enough
 // that a crafted file is refused before it can exhaust a phone's memory.
 export const MAX_BACKUP_BYTES = 50 * 1024 * 1024;
@@ -14,6 +16,13 @@ const MAX_BACKUP_GAMES = 100000;
 const UCI = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
 const gameFields = ['id', 'playerColor', 'level', 'moves', 'startedAt'];
 const finishedFields = [...gameFields, 'result', 'reason', 'endedAt'];
+const summaryFields = ['id', 'playerColor', 'level', 'startedAt', 'plies', 'opening', 'result', 'reason', 'endedAt', 'review'];
+/** The move-review categories a summary counts, in the order they are stored. */
+export const REVIEW_KINDS = ['best', 'good', 'miss', 'forced'];
+const reviewFields = ['method', ...REVIEW_KINDS];
+// Captures and pawn moves restart the fifty-move count at most 126 times, and the game is
+// drawn 100 half-moves after the last of them. No game the app accepts can be longer.
+const MAX_GAME_PLIES = 12700;
 const statsCache = new WeakMap();
 const preparedBackups = new WeakSet();
 
@@ -61,6 +70,64 @@ function applyMove(chess, uci) {
   const problem = moveProblem(chess, uci);
   requireValue(problem !== 'illegal', 'That move is not legal in this position.');
   requireValue(!problem, 'The move has an invalid promotion.');
+}
+
+/** A summary is an older finished game stored without its move list. */
+export function isSummary(game) {
+  return game.moves === undefined;
+}
+
+/** How many half-moves (one side's turn each) the game lasted. */
+export function halfMoveCount(game) {
+  return isSummary(game) ? game.plies : game.moves.length;
+}
+
+/** How many of those half-moves were the player's. */
+export function playerMoveCount(game) {
+  return Math.floor((halfMoveCount(game) + (game.playerColor === 'w' ? 1 : 0)) / 2);
+}
+
+// White chooses the first move. Black's reply only makes sense alongside White's move.
+function openingPlies(game) {
+  return game.playerColor === 'w' ? 1 : 2;
+}
+
+/**
+ * The player's first move, after the move it answers when they played Black.
+ * Null when the game ended before the player moved.
+ */
+export function openingMoves(game) {
+  const plies = openingPlies(game);
+  const moves = isSummary(game) ? game.opening : game.moves.slice(0, plies);
+  return moves.length === plies ? moves : null;
+}
+
+function reviewCountsFit(review, game) {
+  return REVIEW_KINDS.every(kind => Number.isInteger(review[kind]) && review[kind] >= 0)
+    && REVIEW_KINDS.reduce((sum, kind) => sum + review[kind], 0) <= playerMoveCount(game);
+}
+
+/**
+ * The summary that replaces a finished game when its moves are no longer kept. It holds
+ * what the rating, the record, Activity and Trends read from the game. `review` counts the
+ * player's moves in each review category, as rated by the review method named `method`.
+ */
+export function summarizeGame(game, review) {
+  requireValue(game.result && !isSummary(game) && typeof review?.method === 'string' && reviewCountsFit(review, game),
+    'This game cannot be saved without its moves.');
+  const { id, playerColor, level, startedAt, moves, result, reason, endedAt } = game;
+  return {
+    id, playerColor, level: { id: level.id, name: level.name, rating: level.rating }, startedAt,
+    plies: moves.length, opening: moves.slice(0, openingPlies(game)), result, reason, endedAt,
+    review: Object.fromEntries(reviewFields.map(field => [field, review[field]])),
+  };
+}
+
+/** How many finished games still have their moves, and how many are summaries. */
+export function savedCounts(games) {
+  let summaries = 0;
+  for (const game of games) if (isSummary(game)) summaries++;
+  return { full: games.length - summaries, summaries };
 }
 
 export function replayGame(game) {
@@ -150,7 +217,7 @@ export function getStats({ games }) {
     }
     stats.currentWinStreak = result === 'win' ? stats.currentWinStreak + 1 : 0;
     stats.bestWinStreak = Math.max(stats.bestWinStreak, stats.currentWinStreak);
-    stats.playerMoves += Math.floor((game.moves.length + (playerColor === 'w' ? 1 : 0)) / 2);
+    stats.playerMoves += playerMoveCount(game);
   }
   stats.winRate = stats.total ? stats.wins / stats.total : null;
   stats.scoreRate = stats.total ? (stats.wins + 0.5 * stats.draws) / stats.total : null;
@@ -177,9 +244,8 @@ function importFailure(error) {
   return new Error(IMPORT_FAILED + detail);
 }
 
-function* checkBackupGame(game, completed) {
-  const subject = completed ? 'A game in this backup' : 'The unfinished game in this backup';
-  requireBackup(hasFields(game, completed ? finishedFields : gameFields), subject + ' has missing or unexpected details.');
+// The details a game with moves and a summary have in common.
+function checkBackupIdentity(game, subject) {
   requireBackup(typeof game.id === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(game.id), subject + ' has an invalid ID.');
   requireBackup(['w', 'b'].includes(game.playerColor), subject + ' does not say whether you played White or Black.');
   requireBackup(timestamp(game.startedAt), subject + ' has an invalid start date.');
@@ -189,6 +255,12 @@ function* checkBackupGame(game, completed) {
     && typeof game.level.name === 'string' && /^[\p{L}\p{N} ._-]{1,80}$/u.test(game.level.name)
     && Number.isInteger(game.level.rating) && game.level.rating >= 0 && game.level.rating <= 4000,
   subject + ' has an invalid opponent.');
+}
+
+function* checkBackupGame(game, completed) {
+  const subject = completed ? 'A game in this backup' : 'The unfinished game in this backup';
+  requireBackup(hasFields(game, completed ? finishedFields : gameFields), subject + ' has missing or unexpected details.');
+  checkBackupIdentity(game, subject);
   requireBackup(completed || LEVELS.some(level => level.id === game.level.id),
     'The unfinished game in this backup is against an opponent this version does not have.',
     'Finish or discard that game where it was saved, then export a new backup.');
@@ -216,6 +288,43 @@ function* checkBackupGame(game, completed) {
   requireBackup(final && final.reason === game.reason && final.result === game.result, mismatch);
 }
 
+// A summary has no moves to replay, so its result is checked against what any game allows.
+function summaryResultFits({ result, reason, plies, playerColor }) {
+  if (reason === 'resignation') return result === 'loss';
+  if (reason === 'checkmate') {
+    // The side that moved last gave mate. Black cannot mate before move 2, or White before move 3.
+    const winner = plies % 2 ? 'w' : 'b';
+    return plies >= (winner === 'w' ? 5 : 4) && result === (winner === playerColor ? 'win' : 'loss');
+  }
+  if (reason === 'repetition') return result === 'draw' && plies >= 8;
+  if (reason === 'fifty-move') return result === 'draw' && plies >= 100;
+  return (reason === 'stalemate' || reason === 'insufficient-material') && result === 'draw';
+}
+
+const SUMMARY = 'A game saved without moves in this backup';
+
+// `legalOpenings` remembers each opening already replayed, so a long record is checked quickly.
+function checkBackupSummary(game, legalOpenings) {
+  requireBackup(hasFields(game, summaryFields), 'A game in this backup has missing or unexpected details.');
+  checkBackupIdentity(game, SUMMARY);
+  requireBackup(timestamp(game.endedAt) && game.endedAt >= game.startedAt, SUMMARY + ' has an invalid finish date.');
+  requireBackup(Number.isInteger(game.plies) && game.plies >= 0 && game.plies <= MAX_GAME_PLIES,
+    SUMMARY + ' has an invalid number of moves.');
+  requireBackup(Array.isArray(game.opening) && game.opening.length === Math.min(game.plies, openingPlies(game))
+    && game.opening.every(uci => typeof uci === 'string' && UCI.test(uci)), SUMMARY + ' has an invalid first move.');
+  const line = game.opening.join(' ');
+  if (!legalOpenings.has(line)) {
+    const chess = new Chess();
+    legalOpenings.set(line, game.opening.every(uci => !moveProblem(chess, uci)));
+  }
+  requireBackup(legalOpenings.get(line), SUMMARY + ' has an illegal first move.');
+  requireBackup(summaryResultFits(game), SUMMARY + ' has a result that does not match how it ended.');
+  const review = game.review;
+  requireBackup(hasFields(review, reviewFields) && typeof review.method === 'string' && /^[A-Za-z0-9._-]{1,80}$/.test(review.method)
+    && REVIEW_KINDS.every(kind => Number.isInteger(review[kind]) && review[kind] >= 0), SUMMARY + ' has an invalid move review.');
+  requireBackup(reviewCountsFit(review, game), SUMMARY + ' has more reviewed moves than you played.');
+}
+
 function readBackup(text) {
   try {
     requireBackup(typeof text === 'string', NOT_A_BACKUP, '');
@@ -231,7 +340,7 @@ function readBackup(text) {
     requireBackup(!(Number.isInteger(data.version) && data.version > BACKUP_VERSION),
       'This backup uses a newer format than this version of Offline Chess can read.',
       'Update the app, then import it again.');
-    requireBackup(data.version === BACKUP_VERSION && hasFields(data, ['format', 'version', 'active', 'games'])
+    requireBackup((data.version === 1 || data.version === BACKUP_VERSION) && hasFields(data, ['format', 'version', 'active', 'games'])
       && Array.isArray(data.games), 'This backup has missing or unexpected details.');
     requireBackup(data.games.length <= MAX_BACKUP_GAMES, 'The backup holds more than 100,000 games.', '');
     return data;
@@ -243,10 +352,21 @@ function readBackup(text) {
 function* verifyBackup(data) {
   try {
     const ids = new Set();
+    const legalOpenings = new Map();
     let checked = 0;
+    let movesSeen = false;
     function* verify(game, completed) {
       requireBackup(!ids.has(game?.id), 'This backup contains the same game twice.');
-      for (const _ of checkBackupGame(game, completed)) yield checked;
+      // Version 1 has no summaries: every finished game there must carry its moves.
+      const summary = completed && data.version > 1 && game !== null && typeof game === 'object' && !Object.hasOwn(game, 'moves');
+      if (summary) {
+        // The app only ever removes moves from the oldest games, so summaries come first.
+        requireBackup(!movesSeen, SUMMARY + ' comes after a game that has its moves.');
+        checkBackupSummary(game, legalOpenings);
+      } else {
+        for (const _ of checkBackupGame(game, completed)) yield checked;
+        movesSeen = true;
+      }
       ids.add(game.id);
       freezeGame(game);
       yield ++checked;
@@ -288,7 +408,8 @@ export async function prepareBackup(text, onProgress) {
 
 function freezeGame(game) {
   if (game && !Object.isFrozen(game)) {
-    Object.freeze(game.moves);
+    Object.freeze(game.moves ?? game.opening);
+    Object.freeze(game.review);
     Object.freeze(game.level);
     Object.freeze(game);
   }
@@ -299,9 +420,14 @@ function emptyState() {
   return Object.freeze({ revision: 0, archiveRevision: 0, active: null, games: Object.freeze([]) });
 }
 
-// A change edits one active game, appends one finish, or explicitly replaces a backup.
+// A change edits one active game, appends one finish, explicitly replaces a backup, or
+// turns finished games into summaries. That last kind leaves the position and its revision alone.
 function applyChange(current, change) {
   if (!change) return current;
+  if (change.summaries) {
+    const games = Object.freeze(current.games.map((game, index) => freezeGame(change.summaries.get(index)) ?? game));
+    return Object.freeze({ ...current, archiveRevision: current.archiveRevision + 1, games });
+  }
   let games = current.games;
   if (change.replaceGames) {
     games = Object.freeze(change.replaceGames.map(freezeGame));
@@ -348,7 +474,19 @@ function transact(db, cached, modify) {
           const change = modify?.(current);
           result = applyChange(current, change);
           if (!change) return;
-          if (change.replaceGames) {
+          if (change.summaries) {
+            // Each summary overwrites its own game in place, so the archive keeps its order.
+            const readKeys = archive.getAllKeys();
+            readKeys.onsuccess = () => {
+              try {
+                requireValue(readKeys.result.length === games.length, 'Saved games changed while they were being updated. Try again.');
+                for (const [index, summary] of change.summaries) archive.put(summary, readKeys.result[index]);
+              } catch (error) {
+                operationError = error;
+                tx.abort();
+              }
+            };
+          } else if (change.replaceGames) {
             archive.clear();
             for (const game of change.replaceGames) archive.add(game);
           } else if (change.finished) {
@@ -384,6 +522,11 @@ function activeAt(current, id, ply, revision) {
   return game;
 }
 
+function sameMoves(a, b) {
+  return a === b || (a?.id === b.id && a.playerColor === b.playerColor && Array.isArray(a.moves)
+    && a.moves.length === b.moves.length && a.moves.every((uci, index) => uci === b.moves[index]));
+}
+
 function generateId() {
   if (globalThis.crypto.randomUUID) return globalThis.crypto.randomUUID();
   return Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
@@ -416,8 +559,10 @@ export async function openGameStore(options = {}) {
   }
 
   function publish(updated, force = false) {
-    if (updated.revision < state.revision) return state;
-    const changed = force || updated.revision !== state.revision;
+    // Removing a game's moves advances the archive revision alone.
+    if (updated.revision < state.revision
+      || (updated.revision === state.revision && updated.archiveRevision < state.archiveRevision)) return state;
+    const changed = force || updated.revision !== state.revision || updated.archiveRevision !== state.archiveRevision;
     state = updated;
     if (changed) {
       for (const listener of listeners) {
@@ -483,7 +628,10 @@ export async function openGameStore(options = {}) {
     if (closed) return state;
     if (channel) channel.postMessage(updated.revision);
     else {
-      try { globalThis.localStorage?.setItem(storageKey, String(updated.revision)); } catch { /* Focus also refreshes. */ }
+      // A storage event only fires when the value changes, so both revisions are written.
+      try {
+        globalThis.localStorage?.setItem(storageKey, updated.revision + '.' + updated.archiveRevision);
+      } catch { /* Focus also refreshes. */ }
     }
     return state;
   }
@@ -550,7 +698,39 @@ export async function openGameStore(options = {}) {
       });
     },
     exportBackup() {
-      return JSON.stringify({ format: BACKUP_FORMAT, version: BACKUP_VERSION, active: state.active, games: state.games }, null, 2);
+      // Only a record that holds a summary needs the newer format.
+      const version = state.games.some(isSummary) ? BACKUP_VERSION : 1;
+      return JSON.stringify({ format: BACKUP_FORMAT, version, active: state.active, games: state.games }, null, 2);
+    },
+    /**
+     * Turns the oldest games that still have their moves into summaries, in one transaction,
+     * so that moves stay for the newest `keep` games. At most `atMost` games change. With
+     * `single`, nothing changes unless exactly one game is over the limit. `reviews` maps a
+     * game's ID to `{ game, method, best, good, miss, forced }` as read for that game. A game
+     * that is missing there, or whose moves differ, is left as it is along with every newer game.
+     * Resolves to the games that lost their moves. The position and its revision do not change.
+     */
+    async slimGames({ keep, atMost = 1, single = false, reviews }) {
+      requireValue(Number.isSafeInteger(keep) && keep >= 1 && Number.isSafeInteger(atMost) && atMost >= 1,
+        'Keep the moves of at least one game.');
+      let slimmed = [];
+      await change(current => {
+        slimmed = [];
+        const full = [];
+        current.games.forEach((game, index) => { if (!isSummary(game)) full.push(index); });
+        const excess = full.length - keep;
+        if (excess < 1 || (single && excess !== 1)) return null;
+        const summaries = new Map();
+        for (const index of full.slice(0, Math.min(excess, atMost))) {
+          const game = current.games[index];
+          const review = reviews.get(game.id);
+          if (!review || !sameMoves(review.game, game)) break;
+          summaries.set(index, summarizeGame(game, review));
+          slimmed.push(game);
+        }
+        return summaries.size ? { summaries } : null;
+      });
+      return slimmed;
     },
     async replaceBackup(source, revision = state.revision) {
       const backup = preparedBackups.has(source) ? source : await prepareBackup(source);

@@ -1,3 +1,5 @@
+import { playerMoveCount } from './model.js';
+
 const categories = [['best', 'Best'], ['good', 'Good'], ['miss', 'Misses']];
 const percent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 });
 
@@ -13,11 +15,11 @@ function updateText(node, text) {
 }
 
 function hasPlayerMove(record) {
-  return record.moves.length > (record.playerColor === 'w' ? 0 : 1);
+  return playerMoveCount(record) > 0;
 }
 
 function coverageText(summary, record) {
-  const { analyzed, total, pending, forced, status } = summary;
+  const { analyzed, total, pending, forced, status, unavailable } = summary;
   if (!total) {
     if (record && hasPlayerMove(record)) return 'This game is no longer in your archive.';
     return record ? 'You made no moves in this game.' : 'Finish a game with a move of your own to see your results.';
@@ -30,6 +32,8 @@ function coverageText(summary, record) {
     else if (status === 'paused') notes.push('Analysis paused');
     notes.push(pending + ' pending');
   }
+  // A game saved without its moves keeps the counts it had. The rest of its moves stay unrated.
+  if (unavailable) notes.push(unavailable + ' cannot be analyzed in games saved without moves');
   if (forced) notes.push(forced + (forced === 1 ? ' forced move excluded' : ' forced moves excluded'));
   return [coverage, ...notes].join(' · ');
 }
@@ -63,7 +67,8 @@ export function renderQualitySummary(container, quality, record) {
   const exclusions = element('p', 'pc-quality-method-copy', perGame
     ? 'Only your moves with at least two legal options count.'
     : 'Percentages use the number of analyzed choices across your finished games. A forced move has only one legal option and is excluded from the tally.');
-  method.append(methodTitle, methodCopy, exclusions);
+  const earlier = element('p', 'pc-quality-method-copy');
+  method.append(methodTitle, methodCopy, exclusions, earlier);
   container.append(title, metrics, coverage, warning, retry, method);
 
   function update() {
@@ -73,6 +78,9 @@ export function renderQualitySummary(container, quality, record) {
       updateText(share, !perGame && summary.decisions ? ' ' + percent.format(summary[category] / summary.decisions) : '');
     }
     updateText(coverage, coverageText(summary, record));
+    updateText(earlier, summary.earlier ? summary.earlier + (summary.earlier === 1 ? ' of these moves was' : ' of these moves were')
+      + ' rated by an earlier version of this method, in games saved without moves, and cannot be rated again.' : '');
+    earlier.hidden = !summary.earlier;
     updateText(warning, summary.warning || (summary.status === 'error' ? 'Analysis was interrupted.' : ''));
     retry.hidden = warning.hidden = !warning.textContent;
   }

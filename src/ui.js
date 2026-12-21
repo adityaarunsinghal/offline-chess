@@ -1,7 +1,7 @@
 import { Chess } from 'chess.js';
 import { getBotMove, cancelBotMove } from './engine.js';
 import { LEVELS, getLevel } from './levels.js';
-import { openGameStore, getStats, lastPlayerMoveIndex, replayGame, prepareBackup, MAX_BACKUP_BYTES } from './model.js';
+import { openGameStore, getStats, isSummary, lastPlayerMoveIndex, replayGame, prepareBackup, MAX_BACKUP_BYTES } from './model.js';
 import { watchInstallation, promptInstall, prepareOffline } from './install.js';
 import { appearance, botMoveDelay, moveAnimation, readPreference, savePreference } from './play-settings.js';
 import { applyAppearance, watchAppearance } from './theme.js';
@@ -13,6 +13,7 @@ import { animateMove, stopBoardMotion } from './motion.js';
 import { createGameEnd } from './game-end.js';
 import { choosePromotion } from './promotion.js';
 import { aboutDocuments, renderAbout, renderAboutDocument } from './about.js';
+import { createRetention } from './retention.js';
 import './style.css';
 import './insights.css';
 import './quality.css';
@@ -20,6 +21,7 @@ import './trends.css';
 import './game-end.css';
 import './promotion.css';
 import './about.css';
+import './retention.css';
 
 const el = id => document.getElementById(id);
 const board = el('board');
@@ -100,6 +102,10 @@ function updateQualityViews() {
   if (dialog.open && modalKind === 'trends') updateTrends?.(store.state);
 }
 quality.subscribe(updateQualityViews);
+// Keeps moves for the newest games only, and asks before more than one game loses them.
+const retention = createRetention({
+  dialog, dialogBody, quality, getStore: () => store, openDialog, openSettings, exportBackup, showNotice,
+});
 
 function showNotice(message) {
   clearTimeout(noticeTimer);
@@ -370,6 +376,8 @@ function refreshBoard() {
   const previousId = game?.id;
   const previousColor = game?.playerColor;
   game = store.state.active || store.state.games.at(-1);
+  // A game kept without its moves has no final position to show.
+  if (game && isSummary(game)) game = undefined;
   // Keep a preceding, independent piece in flight while the other side's move commits.
   if (!pendingBoardMove || pendingBoardMove.id !== game?.id || pendingBoardMove.revision !== store.state.revision - 1
       || pendingBoardMove.nextPly !== game.moves.length || pendingBoardMove.uci !== game.moves.at(-1)) {
@@ -638,6 +646,7 @@ function openSettings(returnTo) {
     };
   }
   installControls();
+  el('install-controls').before(retention.settingsBlock());
   dialogBody.append(renderAbout(openAboutDocument));
   if (returnTo) dialogBody.querySelector('[data-about="' + returnTo + '"]')?.focus();
 }
@@ -697,7 +706,10 @@ function renderStats() {
   for (let i = newest; i >= 0 && i > newest - 10; i--) {
     const record = state.games[i];
     const delta = signedChange(stats.ratingHistory[i].change);
-    historyRows.push(`<div class="game-row"><div><strong>${resultNames[record.result]} vs ${escapeHtml(record.level.name)}</strong><small>${escapeHtml(dateLabel(record.endedAt))} · ${colorName(record.playerColor)} · ${reasons[record.reason]}<br>Rating ${stats.ratingHistory[i].rating} (${delta})</small></div><button class="button small" data-review="${i}">Review</button></div>`);
+    // A summary has no moves to replay or export, so it has no Review action.
+    const action = isSummary(record) ? '<span class="saved-summary">Moves not kept</span>'
+      : `<button class="button small" data-review="${i}">Review</button>`;
+    historyRows.push(`<div class="game-row"><div><strong>${resultNames[record.result]} vs ${escapeHtml(record.level.name)}</strong><small>${escapeHtml(dateLabel(record.endedAt))} · ${colorName(record.playerColor)} · ${reasons[record.reason]}<br>Rating ${stats.ratingHistory[i].rating} (${delta})</small></div>${action}</div>`);
   }
   const pager = pageCount > 1 ? `<div class="archive-pager"><button class="button small" id="prev-history" ${archivePage ? '' : 'disabled'}>Newer</button><span>${archivePage + 1} / ${pageCount}</span><button class="button small" id="next-history" ${archivePage + 1 < pageCount ? '' : 'disabled'}>Older</button></div>` : '';
   el('stats').innerHTML = `<div class="stats-header"><h1>Your record</h1><button class="button small" id="activity">${icon('trend')} Activity</button></div>
@@ -726,7 +738,7 @@ function renderStats() {
   }
   if (el('prev-history')) el('prev-history').onclick = () => turnHistoryPage(-1);
   if (el('next-history')) el('next-history').onclick = () => turnHistoryPage(1);
-  el('export-backup').onclick = exportBackup;
+  el('export-backup').onclick = () => exportBackup();
   el('import-backup').onclick = () => el('backup-file').click();
 }
 
@@ -768,17 +780,18 @@ const gameEnd = createGameEnd({
   onReview: reviewFromBoard,
 });
 
-function exportBackup() {
+// `report` receives the outcome as a sentence, for a caller that shows it inside a dialog.
+function exportBackup(report = showNotice) {
   const filename = 'offline-chess-' + new Date().toISOString().slice(0,10) + '.json';
   const data = store.exportBackup();
   if (window.PocketChessAndroid?.saveFile) {
     const onExport = event => {
       const status = event.detail?.status;
-      showNotice(status === 'saved' ? 'Backup saved.' : status === 'cancelled' ? 'Export canceled.' : 'Could not save the backup. Try again.');
+      report(status === 'saved' ? 'Backup saved.' : status === 'cancelled' ? 'Export canceled.' : 'Could not save the backup. Try again.');
     };
     window.addEventListener('pocketchess-export', onExport, { once:true });
     try { window.PocketChessAndroid.saveFile(filename, 'application/json', data); }
-    catch { window.removeEventListener('pocketchess-export', onExport); showNotice('Could not open the file picker. Try again.'); }
+    catch { window.removeEventListener('pocketchess-export', onExport); report('Could not open the file picker. Try again.'); }
     return;
   }
   const url = URL.createObjectURL(new Blob([data], {type:'application/json'}));
@@ -786,7 +799,7 @@ function exportBackup() {
   link.href = url; link.download = filename;
   document.body.append(link); link.click(); link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1500);
-  showNotice('Backup download started.');
+  report('Backup download started.');
 }
 
 el('backup-file').onchange = async event => {
@@ -806,11 +819,15 @@ el('backup-file').onchange = async event => {
     });
     if (ticket !== importRequest || !dialog.open) return;
     const active = backup.active ? ' and one unfinished game' : '';
+    const withoutMoves = backup.games.filter(isSummary).length;
+    const summaries = withoutMoves ? ' (' + withoutMoves + ' saved without moves)' : '';
     const current = wordCount(store.state.games.length,'finished game') + (store.state.active ? ' and your current game' : '');
-    confirmation('Replace device record?', 'This file contains ' + wordCount(backup.games.length,'finished game') + active + '. Importing it replaces ' + current + ' on this device.', 'Import backup', async () => {
+    confirmation('Replace device record?', 'This file contains ' + wordCount(backup.games.length,'finished game') + summaries + active + '. Importing it replaces ' + current + ' on this device.', 'Import backup', async () => {
       await store.replaceBackup(backup, revision);
       archivePage = 0; renderStats();
       showNotice('Backup imported.');
+      // A file with more games with moves than this device keeps is never trimmed unasked.
+      retention.check('import');
     });
   } catch (error) {
     if (ticket === importRequest && dialog.open) showImportProblem(error.message);
@@ -908,5 +925,6 @@ async function boot() {
   }
   store.subscribe(render);
   render();
+  retention.start();
 }
 boot().catch(error => { el('loading').textContent = 'Could not open your board. ' + error.message + ' Reload to try again.'; });

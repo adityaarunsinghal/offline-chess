@@ -84,7 +84,7 @@ test('review priority, foreground cancellation, reload, exact input/side keys an
   assert.equal(resumed.historyAfterPawnMoves, 0);
   assert.deepEqual(resumed.blackResults, [null, 'good', null, 'good', null]);
   assert.deepEqual(resumed.summary, { best: 1, good: 3, miss: 1, forced: 1, decisions: 5,
-    analyzed: 6, total: 6, pending: 0, status: 'complete', warning: '' });
+    analyzed: 6, total: 6, unavailable: 0, earlier: 0, pending: 0, status: 'complete', warning: '' });
 
   // Replacement with the same ID and color but a different line, then the same line as Black.
   await page.evaluate(() => {

@@ -1,4 +1,5 @@
 import { Chess } from 'chess.js';
+import { isSummary, playerMoveCount } from './model.js';
 import { createQualityEngine, QUALITY_VERSION } from './quality-engine.js';
 
 const categories = ['best', 'good', 'miss', 'forced'];
@@ -12,15 +13,29 @@ function counts() {
 function playerOffset(game) { return game.playerColor === 'w' ? 0 : 1; }
 
 function gameKey(game) {
+  // A summary has no moves to review, so its key never matches a saved result.
+  if (isSummary(game)) return JSON.stringify([0, game.id, game.playerColor, game.plies, game.review]);
   // Keep an exact key even when a backup reuses an ID with a changed line or side.
   return JSON.stringify([QUALITY_VERSION, game.id, game.playerColor, game.moves.join(' ')]);
 }
 
 function newEntry(game, key) {
-  return {
-    key, game, total: Math.floor((game.moves.length + 1 - playerOffset(game)) / 2),
-    results: [], counts: counts(), loaded: false, failed: false,
-  };
+  const entry = { key, game, total: playerMoveCount(game), results: [], counts: counts(), loaded: false, failed: false };
+  if (isSummary(game)) {
+    // The record carries the counts made while the game still had its moves. They are final:
+    // nothing is read from the cache for this game, so no move can be counted twice.
+    entry.summary = true;
+    entry.loaded = true;
+    for (const kind of categories) entry.counts[kind] = game.review[kind];
+    entry.earlier = game.review.method !== QUALITY_VERSION;
+  }
+  return entry;
+}
+
+function tally(results) {
+  const total = counts();
+  for (const move of results) total[move.category]++;
+  return total;
 }
 
 function validResult(result) {
@@ -75,6 +90,71 @@ function dropOtherVersions(db) {
   } catch {
     // Unread results only take up space. Review continues without this cleanup.
   }
+}
+
+// A summary's review was folded into its record when its moves were removed. A result still
+// saved under its ID was written by another tab after that, and can never be read again.
+function dropSummaryReviews(db, games) {
+  const ids = new Set();
+  for (const game of games ?? []) if (isSummary(game)) ids.add(game.id);
+  if (!ids.size) return;
+  try {
+    const store = db.transaction('games', 'readwrite').objectStore('games');
+    const keys = store.getAllKeys();
+    keys.onsuccess = () => {
+      for (const key of keys.result) {
+        let id;
+        try { id = JSON.parse(key)[1]; } catch { continue; }
+        if (ids.has(id)) store.delete(key);
+      }
+    };
+  } catch {
+    // Unread results only take up space.
+  }
+}
+
+// Saved results for games given as `{ key, total }`. With many games, list the keys first:
+// an imported record can hold thousands of games and no saved result at all.
+function readSaved(db, wanted) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('games', 'readonly');
+    const store = tx.objectStore('games');
+    let reads;
+    const readAll = present => { reads = wanted.map(({ key }) => !present || present.has(key) ? store.get(key) : null); };
+    if (wanted.length > 64) {
+      const keys = store.getAllKeys();
+      keys.onsuccess = () => readAll(new Set(keys.result));
+    } else readAll();
+    tx.onabort = () => reject(tx.error);
+    tx.oncomplete = () => resolve(reads.map((read, i) => read ? validPrefix(read.result, wanted[i].total) : []));
+  });
+}
+
+function deleteKeys(db, keys) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('games', 'readwrite');
+    const store = tx.objectStore('games');
+    for (const key of keys) store.delete(key);
+    tx.onabort = () => reject(tx.error);
+    tx.oncomplete = () => resolve();
+  });
+}
+
+function measure(db) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('games', 'readonly');
+    const walk = tx.objectStore('games').openCursor();
+    const use = { games: 0, bytes: 0 };
+    walk.onsuccess = () => {
+      const cursor = walk.result;
+      if (!cursor) return;
+      use.games++;
+      use.bytes += String(cursor.key).length + JSON.stringify(cursor.value).length;
+      cursor.continue();
+    };
+    tx.onabort = () => reject(tx.error);
+    tx.oncomplete = () => resolve(use);
+  });
 }
 
 function readBatch(db, entries) {
@@ -166,6 +246,8 @@ export function createQualityStore(options = {}) {
   let closed = false;
   let run;
   let db;
+  let opening;
+  let swept = false;
   let cacheFailed = false;
   let notifyTimer;
   const listeners = new Set();
@@ -183,7 +265,7 @@ export function createQualityStore(options = {}) {
     }, 100);
   }
   function pending(entry) {
-    return entry && !entry.failed && entry.results.length < entry.total;
+    return entry && !entry.failed && !entry.summary && entry.results.length < entry.total;
   }
   function nextEntry() {
     if (pending(priority)) return priority;
@@ -225,18 +307,36 @@ export function createQualityStore(options = {}) {
     }
   }
 
-  async function processQueue(signal) {
-    if (!db) {
+  // One connection serves the review queue and the reads made when a game's moves are removed.
+  function openDb() {
+    if (db) return Promise.resolve(db);
+    opening ??= (async () => {
       const factory = 'indexedDB' in options ? options.indexedDB : globalThis.indexedDB;
-      db = await openCache(factory, options.databaseName ?? 'pocket-chess-move-quality');
-      if (closed) { db.close(); db = undefined; return; }
-      db.onversionchange = () => {
-        db.close();
-        db = undefined;
+      const opened = await openCache(factory, options.databaseName ?? 'pocket-chess-move-quality');
+      if (closed) { opened.close(); return undefined; }
+      opened.onversionchange = () => {
+        opened.close();
+        if (db === opened) db = undefined;
         cacheFailed = true;
         stop();
       };
-      dropOtherVersions(db);
+      dropOtherVersions(opened);
+      db = opened;
+      return opened;
+    })().finally(() => { opening = undefined; });
+    return opening;
+  }
+  async function requireDb() {
+    const cache = await openDb();
+    if (!cache) throw new Error(storageWarning);
+    return cache;
+  }
+
+  async function processQueue(signal) {
+    if (!await openDb()) return;
+    if (!swept) {
+      swept = true;
+      dropSummaryReviews(db, games);
     }
     const unread = [...entries.values()].filter(entry => pending(entry) && !entry.loaded);
     for (let i = 0; i < unread.length && !signal.aborted; i += 32) {
@@ -317,21 +417,31 @@ export function createQualityStore(options = {}) {
       if (pending(entry)) { stop(); start(); }
     },
     summary(record) {
-      const stats = { ...counts(), total: 0 };
+      // `unavailable` counts moves that were never analyzed before their game lost its moves.
+      // `earlier` counts analyzed moves a summary carries from a previous review method.
+      const stats = { ...counts(), total: 0, unavailable: 0, earlier: 0 };
       let reading = false;
       let failed = false;
       let remaining = false;
       const selected = record ? [entryFor(record)] : entries.values();
       for (const entry of selected) {
         if (!entry) continue;
-        for (const kind of categories) stats[kind] += entry.counts[kind];
+        let analyzed = 0;
+        for (const kind of categories) {
+          stats[kind] += entry.counts[kind];
+          analyzed += entry.counts[kind];
+        }
         stats.total += entry.total;
+        if (entry.summary) {
+          stats.unavailable += entry.total - analyzed;
+          if (entry.earlier) stats.earlier += analyzed;
+        }
         failed ||= entry.failed;
         if (pending(entry)) { remaining = true; reading ||= !entry.loaded; }
       }
       stats.decisions = stats.best + stats.good + stats.miss;
       stats.analyzed = stats.decisions + stats.forced;
-      stats.pending = stats.total - stats.analyzed;
+      stats.pending = stats.total - stats.analyzed - stats.unavailable;
       stats.warning = stats.pending && cacheFailed ? storageWarning : failed ? engineWarning : '';
       if (!stats.total) stats.status = 'empty';
       else if (!stats.pending) stats.status = 'complete';
@@ -347,6 +457,23 @@ export function createQualityStore(options = {}) {
       return entry.results[index] ?? null;
     },
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+    /**
+     * The saved review of each given game with moves, as `{ method, best, good, miss, forced }`.
+     * Read from the device, so it is right whether or not Stats has been open in this tab.
+     */
+    async reviewCounts(records) {
+      const wanted = records.map(record => ({ key: gameKey(record), total: playerMoveCount(record) }));
+      const saved = await readSaved(await requireDb(), wanted);
+      return saved.map(results => ({ method: QUALITY_VERSION, ...tally(results) }));
+    },
+    /** Remove the saved reviews of games whose moves are no longer kept. */
+    async forget(records) {
+      await deleteKeys(await requireDb(), records.map(gameKey));
+    },
+    /** How many games have a saved review, and about how many bytes those reviews take. */
+    async storageUse() {
+      return measure(await requireDb());
+    },
     retry() {
       stop();
       cacheFailed = false;
