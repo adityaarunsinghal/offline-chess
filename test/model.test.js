@@ -3,9 +3,11 @@ import test from 'node:test';
 import { Chess } from 'chess.js';
 import { LEVELS } from '../src/levels.js';
 import { gamePgn, getStats, openGameStore, prepareBackup, replayGame, validateBackup } from '../src/model.js';
+import { inTimeZone, moduleUrl } from './time-zone.js';
 
 const club = LEVELS.find(level => level.id === 'club');
 const casual = LEVELS.find(level => level.id === 'casual');
+const beginner = LEVELS.find(level => level.id === 'beginner');
 const mate = ['f2f3', 'e7e5', 'g2g4', 'd8h4'];
 const repetition = ['g1f3', 'g8f6', 'f3g1', 'f6g8', 'g1f3', 'g8f6', 'f3g1', 'f6g8'];
 
@@ -102,10 +104,10 @@ test('enforces move legality and exact promotion, revision checks and explicit r
   assert.match(store.warning, /Export a backup/);
   const initial = getStats(store.state);
   assert.equal(initial.scoreRate, null);
-  assert.equal(initial.peakRating, null);
+  assert.equal(initial.peakRating, 1200);
   await play(store, 'w', casual, []);
   const { active, revision } = store.state;
-  await assert.rejects(store.playMove(active.id, 0, 'e2e5'), /Invalid move/);
+  await assert.rejects(store.playMove(active.id, 0, 'e2e5'), { message: 'That move is not legal in this position.' });
   await assert.rejects(store.playMove(active.id, 0, 'e2e4q'), /invalid promotion/);
   assert.equal(store.state.revision, revision);
   await store.playMove(active.id, 0, { from: 'e2', to: 'e4' });
@@ -151,7 +153,7 @@ test('round-trips archive and active game; rejects corrupt backups without touch
     assert.equal(store.state.revision, revision);
     assert.equal(store.exportBackup(), text);
   }
-  await assert.rejects(store.replaceBackup('broken'), /not valid JSON/);
+  await assert.rejects(store.replaceBackup('broken'), /This is not an Offline Chess backup\./);
   await store.playMove(store.state.active.id, 1, 'e7e5');
   await assert.rejects(store.replaceBackup(text, revision), /position changed/);
   assert.deepEqual(store.state.active.moves, ['e2e4', 'e7e5']);
@@ -256,4 +258,113 @@ test('PGN tags escape quote marks and backslashes from a stored opponent name', 
   // The PGN standard escapes a quote mark as \" and a backslash as \\ inside a tag value.
   assert.match(pgn, /\[Black "Offline Chess Club \\"\\\\\\" x"\]/);
   assert.match(pgn, /\n\n1\. e4 \*$/);
+});
+
+test('the peak rating counts the 1200 a player starts with, so it never sits below the start', () => {
+  const game = (id, level, result) => ({ id, level, result, playerColor: 'w', moves: ['e2e4'], endedAt: 1 });
+  const games = [game('a', beginner, 'loss'), game('b', club, 'win'), game('c', club, 'loss')];
+  // Before this definition, the three prefixes reported a peak of 1137, 1179 and 1179.
+  const peaks = games.map((_, index) => getStats({ games: games.slice(0, index + 1) }));
+  assert.deepEqual(peaks.map(stats => stats.rating), [1137, 1179, 1153]);
+  assert.deepEqual(peaks.map(stats => stats.peakRating), [1200, 1200, 1200]);
+  const climbed = getStats({ games: [...games, game('d', club, 'win'), game('e', club, 'win')] });
+  assert.deepEqual(climbed.ratingHistory.slice(-2).map(entry => entry.rating), [1194, 1231]);
+  assert.equal(climbed.peakRating, 1231);
+  assert.equal(getStats({ games: [] }).peakRating, 1200);
+});
+
+test('every import failure is a plain sentence that names the problem and what to choose instead', async t => {
+  const store = await session(t);
+  await play(store, 'b', club, mate);
+  await play(store, 'w', casual, ['e2e4']);
+  const text = store.exportBackup();
+  const edited = mutate => {
+    const data = JSON.parse(text);
+    mutate(data);
+    return JSON.stringify(data);
+  };
+  const notABackup = 'This is not an Offline Chess backup. Choose the .json file saved by Export backup.';
+  const unedited = ' Choose a backup file that has not been edited.';
+  const cases = [
+    ['[Event "Offline Chess practice"]\n[Site "Local"]\n\n1. e4 e5 *\n', notABackup],
+    [text.slice(0, 120), notABackup],
+    ['', notABackup],
+    ['{"hello":"world"}', notABackup],
+    ['[]', notABackup],
+    ['null', notABackup],
+    [edited(data => { data.format = 'other-chess'; }), notABackup],
+    [edited(data => { data.version = 2; }),
+      'This backup uses a newer format than this version of Offline Chess can read. Update the app, then import it again.'],
+    [edited(data => { data.version = '1'; }), 'This backup has missing or unexpected details.' + unedited],
+    [edited(data => { delete data.games; }), 'This backup has missing or unexpected details.' + unedited],
+    [edited(data => { data.games[0] = null; }), 'A game in this backup has missing or unexpected details.' + unedited],
+    [edited(data => { data.games[0].id = 'no spaces allowed'; }), 'A game in this backup has an invalid ID.' + unedited],
+    [edited(data => { data.games[0].playerColor = 'white'; }),
+      'A game in this backup does not say whether you played White or Black.' + unedited],
+    [edited(data => { data.games[0].startedAt = 'yesterday'; }), 'A game in this backup has an invalid start date.' + unedited],
+    [edited(data => { data.games[0].level.rating = -5; }), 'A game in this backup has an invalid opponent.' + unedited],
+    [edited(data => { data.games[0].moves = 'e2e4'; }), 'A game in this backup is missing its moves.' + unedited],
+    [edited(data => { data.games[0].moves = ['e9e4']; }), 'A game in this backup contains a move the app cannot read.' + unedited],
+    [edited(data => { data.games[0].moves = ['e2e5']; }), 'A game in this backup contains an illegal move.' + unedited],
+    [edited(data => { data.games[0].moves = [...repetition, 'd2d4']; }), 'A game in this backup continues after it was drawn.' + unedited],
+    [edited(data => { data.games[0].endedAt = data.games[0].startedAt - 1; }),
+      'A game in this backup has an invalid finish date.' + unedited],
+    [edited(data => { data.games[0].result = 'loss'; }),
+      'A game in this backup has a result that does not match its final position.' + unedited],
+    [edited(data => { data.games[0].reason = 'resignation'; }),
+      'A game in this backup has a result that does not match its final position.' + unedited],
+    [edited(data => { data.games.push(data.games[0]); }), 'This backup contains the same game twice.' + unedited],
+    [edited(data => { data.active.extra = true; }), 'The unfinished game in this backup has missing or unexpected details.' + unedited],
+    [edited(data => { data.active.moves = ['e2e4q']; }), 'The unfinished game in this backup contains an illegal move.' + unedited],
+    [edited(data => { data.active.moves = mate; }), 'The unfinished game in this backup has already ended.' + unedited],
+    [edited(data => { data.active.level.id = 'unknown'; }),
+      'The unfinished game in this backup is against an opponent this version does not have. '
+      + 'Finish or discard that game where it was saved, then export a new backup.'],
+  ];
+  for (const [file, problem] of cases) {
+    const message = 'Could not import this backup. ' + problem;
+    assert.throws(() => validateBackup(file), { message });
+    await assert.rejects(prepareBackup(file), { message });
+    await assert.rejects(store.replaceBackup(file), { message });
+    // Nothing a parser or the rules library says may reach the page.
+    assert.doesNotMatch(message, /Invalid move|JSON|Unexpected|undefined|[{}\[\]]/);
+  }
+  assert.equal(store.exportBackup(), text);
+});
+
+test('the PGN Date tag is the local calendar date the game started on, in any time zone', () => {
+  const dateTag = (zone, startedAt) => inTimeZone(zone, `
+    const { gamePgn } = await import(${moduleUrl('model.js')});
+    const level = { id: 'club', name: 'Club', rating: 1250 };
+    const game = { id: 'night', playerColor: 'w', level, moves: ['e2e4'], startedAt: ${startedAt} };
+    return gamePgn(game).match(/\\[Date "([^"]*)"\\]/)[1];`);
+  // 01:07 on 21 December in India is still the evening of the 20th in UTC and California.
+  const indianNight = Date.UTC(2026, 11, 20, 19, 37);
+  assert.equal(dateTag('Asia/Kolkata', indianNight), '2026.12.21');
+  assert.equal(dateTag('UTC', indianNight), '2026.12.20');
+  assert.equal(dateTag('America/Los_Angeles', indianNight), '2026.12.20');
+  // 23:30 on 20 December in California is already the 21st in UTC and India.
+  const californianEvening = Date.UTC(2026, 11, 21, 7, 30);
+  assert.equal(dateTag('America/Los_Angeles', californianEvening), '2026.12.20');
+  assert.equal(dateTag('Asia/Kolkata', californianEvening), '2026.12.21');
+  // Single-digit months and days keep their leading zero.
+  assert.equal(dateTag('Pacific/Kiritimati', Date.UTC(2027, 2, 4, 10, 30)), '2027.03.05');
+});
+
+test('a game resigned before any move still separates its PGN tags from the result with an empty line', async t => {
+  const store = await session(t);
+  await play(store, 'w', club, []);
+  await store.resign(store.state.active.id, 0);
+  const pgn = gamePgn(store.state.games[0]);
+  assert.match(pgn, /\[Termination "resignation"\]\n\n0-1$/);
+  const reparsed = new Chess();
+  reparsed.loadPgn(pgn);
+  assert.equal(reparsed.getHeaders().Result, '0-1');
+  assert.equal(reparsed.getHeaders().White, 'Player');
+  assert.deepEqual(reparsed.history(), []);
+  await play(store, 'b', club, []);
+  assert.match(gamePgn(store.state.active), /\[Result "\*"\]\n\n\*$/);
+  // A game with moves keeps the single empty line chess.js already writes.
+  await store.playMove(store.state.active.id, 0, 'e2e4');
+  assert.match(gamePgn(store.state.active), /\[Result "\*"\]\n\n1\. e4 \*$/);
 });

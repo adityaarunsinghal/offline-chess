@@ -25,10 +25,15 @@
     <div id="loading" class="loading" role="status">Opening your board…</div>
     <section id="play" class="play" aria-label="Play chess" hidden>
       <div class="match-header">
-        <div id="move-number" class="kicker"></div>
-        <h1 id="match-title" aria-live="polite"></h1>
-        <p id="match-guidance"></p>
-        <button id="retry-bot" class="button small" hidden>Retry opponent move</button>
+        <div class="match-heading">
+          <div id="move-number" class="kicker"></div>
+          <h1 id="match-title"></h1>
+        </div>
+        <div class="match-note">
+          <p id="match-guidance"></p>
+          <button id="retry-bot" class="button small" hidden>Retry opponent move</button>
+        </div>
+        <p id="match-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></p>
       </div>
       <div class="table">
         <div id="top-seat" class="seat"></div>
@@ -45,7 +50,7 @@
         <button id="game-options" class="button secondary">Game options</button>
       </div>
       <section class="scoresheet">
-        <div class="section-head"><h2>Score sheet</h2><span id="ply-count"></span></div>
+        <div class="section-head"><h2>Score sheet</h2><span id="move-count"></span></div>
         <div id="moves"></div>
       </section>
     </section>

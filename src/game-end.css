@@ -77,8 +77,14 @@ dialog[data-kind="game-end"] #dialog-body { padding-block: 13px 15px; }
     margin: auto max(14px, env(safe-area-inset-right)) auto auto;
   }
 }
+/* Where the player strips stand beside the board, the sheet keeps clear of them too. */
+@media (orientation: landscape) and (max-height: 535px) and (min-width: 700px) {
+  dialog[data-kind="game-end"] {
+    width: min(372px, max(288px, calc(100vw - 100svh - 76px - max(14px, env(safe-area-inset-left)) - max(14px, env(safe-area-inset-right)))));
+  }
+}
 /* Short screens tighten the sheet so more of the board shows above or beside it. */
-@media (max-height: 600px) {
+@media (max-height: 700px) {
   dialog[data-kind="game-end"] #dialog-body { padding-block: 9px 11px; }
   .pc-end-rating { margin-top: 4px; }
   .pc-end-figures { font-size: 1.85rem; }

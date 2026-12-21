@@ -44,10 +44,23 @@ function moveUci(move) {
   return uci;
 }
 
-function applyMove(chess, uci) {
-  const move = chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
+// chess.js rejects an illegal move by throwing a message that quotes its own input.
+// The reason is returned here so each caller can word it for the person reading it.
+function moveProblem(chess, uci) {
+  let move;
+  try {
+    move = chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
+  } catch {
+    return 'illegal';
+  }
   // chess.js ignores a promotion suffix on an ordinary move. Stored UCI must be exact.
-  requireValue(move.lan === uci, 'The move has an invalid promotion.');
+  return move.lan === uci ? '' : 'promotion';
+}
+
+function applyMove(chess, uci) {
+  const problem = moveProblem(chess, uci);
+  requireValue(problem !== 'illegal', 'That move is not legal in this position.');
+  requireValue(!problem, 'The move has an invalid promotion.');
 }
 
 export function replayGame(game) {
@@ -81,7 +94,10 @@ export function gamePgn(game) {
   // chess.js writes tag values as given, so quote marks and backslashes are escaped here.
   const tagText = value => String(value).replace(/[\\"]/g, '\\$&');
   const botName = tagText('Offline Chess ' + game.level.name);
-  const date = new Date(game.startedAt).toISOString().slice(0, 10).replaceAll('-', '.');
+  // The PGN Date tag is the local calendar date on which the game started, as Game history shows it.
+  const started = new Date(game.startedAt);
+  const date = [started.getFullYear(), started.getMonth() + 1, started.getDate()]
+    .map((part, index) => String(part).padStart(index ? 2 : 4, '0')).join('.');
   let result = '*';
   if (game.result === 'draw') result = '1/2-1/2';
   else if (game.result) {
@@ -95,7 +111,10 @@ export function gamePgn(game) {
   chess.setHeader('Black', game.playerColor === 'b' ? 'Player' : botName);
   chess.setHeader('Result', result);
   if (game.reason) chess.setHeader('Termination', tagText(game.reason.replaceAll('-', ' ')));
-  return chess.pgn({ maxWidth: 80 });
+  const pgn = chess.pgn({ maxWidth: 80 });
+  // With no moves, chess.js puts the result straight after the tags. The PGN standard
+  // separates the tag section from the movetext with an empty line.
+  return game.moves.length ? pgn : pgn.replace(/\n (\S+)$/, '\n\n$1');
 }
 
 function scoreline() {
@@ -109,7 +128,8 @@ export function getStats({ games }) {
   if (statsCache.has(games)) return statsCache.get(games);
   const stats = {
     ...scoreline(), byColor: { w: scoreline(), b: scoreline() }, byLevel: Object.create(null),
-    rating: STARTING_RATING, peakRating: null, ratingHistory: [],
+    // The peak is the highest rating the player has held, counting the rating they start with.
+    rating: STARTING_RATING, peakRating: STARTING_RATING, ratingHistory: [],
     bestWinStreak: 0, currentWinStreak: 0, playerMoves: 0,
   };
   for (const game of games) {
@@ -118,7 +138,7 @@ export function getStats({ games }) {
     const expectedScore = 1 / (1 + 10 ** ((level.rating - ratingBefore) / 400));
     const k = stats.total < PLACEMENT_GAMES ? 64 : 32;
     stats.rating = Math.round(ratingBefore + k * (scoreValues[result] - expectedScore));
-    stats.peakRating = Math.max(stats.peakRating ?? stats.rating, stats.rating);
+    stats.peakRating = Math.max(stats.peakRating, stats.rating);
     stats.ratingHistory.push({
       gameId: game.id, endedAt: game.endedAt, ratingBefore, rating: stats.rating,
       change: stats.rating - ratingBefore,
@@ -140,56 +160,83 @@ export function getStats({ games }) {
   return stats;
 }
 
+// An import failure is always the same pair of plain sentences: what is wrong with the
+// file, then what to choose instead. Parser and library messages never reach the page.
+const IMPORT_FAILED = 'Could not import this backup. ';
+const NOT_A_BACKUP = 'This is not an Offline Chess backup. Choose the .json file saved by Export backup.';
+const CHOOSE_UNEDITED = 'Choose a backup file that has not been edited.';
+
+class BackupProblem extends Error {}
+
+function requireBackup(condition, problem, advice = CHOOSE_UNEDITED) {
+  if (!condition) throw new BackupProblem(advice ? problem + ' ' + advice : problem);
+}
+
+function importFailure(error) {
+  const detail = error instanceof BackupProblem ? error.message : 'This backup file is damaged. ' + CHOOSE_UNEDITED;
+  return new Error(IMPORT_FAILED + detail);
+}
+
 function* checkBackupGame(game, completed) {
-  requireValue(hasFields(game, completed ? finishedFields : gameFields), 'A game has missing or unknown fields.');
-  requireValue(typeof game.id === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(game.id), 'A game ID is invalid.');
-  requireValue(['w', 'b'].includes(game.playerColor), 'A player color is invalid.');
-  requireValue(timestamp(game.startedAt), 'A start date is invalid.');
-  requireValue(hasFields(game.level, ['id', 'name', 'rating']), 'An opponent level is invalid.');
+  const subject = completed ? 'A game in this backup' : 'The unfinished game in this backup';
+  requireBackup(hasFields(game, completed ? finishedFields : gameFields), subject + ' has missing or unexpected details.');
+  requireBackup(typeof game.id === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(game.id), subject + ' has an invalid ID.');
+  requireBackup(['w', 'b'].includes(game.playerColor), subject + ' does not say whether you played White or Black.');
+  requireBackup(timestamp(game.startedAt), subject + ' has an invalid start date.');
   // The recorded nominal rating belongs to the game, even if a preset changes later.
-  requireValue(typeof game.level.id === 'string' && /^[a-z][a-z0-9-]{0,47}$/.test(game.level.id)
+  requireBackup(hasFields(game.level, ['id', 'name', 'rating'])
+    && typeof game.level.id === 'string' && /^[a-z][a-z0-9-]{0,47}$/.test(game.level.id)
     && typeof game.level.name === 'string' && /^[\p{L}\p{N} ._-]{1,80}$/u.test(game.level.name)
     && Number.isInteger(game.level.rating) && game.level.rating >= 0 && game.level.rating <= 4000,
-  'An opponent level is invalid.');
-  requireValue(completed || LEVELS.some(level => level.id === game.level.id),
-    'The active game uses an unavailable opponent level.');
-  requireValue(Array.isArray(game.moves), 'A game is missing its move list.');
+  subject + ' has an invalid opponent.');
+  requireBackup(completed || LEVELS.some(level => level.id === game.level.id),
+    'The unfinished game in this backup is against an opponent this version does not have.',
+    'Finish or discard that game where it was saved, then export a new backup.');
+  requireBackup(Array.isArray(game.moves), subject + ' is missing its moves.');
   const chess = new Chess();
   for (const [ply, uci] of game.moves.entries()) {
-    requireValue(typeof uci === 'string' && UCI.test(uci), 'A recorded move is invalid.');
+    requireBackup(typeof uci === 'string' && UCI.test(uci), subject + ' contains a move the app cannot read.');
     // Mate and stalemate already rule out a subsequent legal move.
-    requireValue(!chess.isThreefoldRepetition() && !chess.isInsufficientMaterial() && !chess.isDrawByFiftyMoves(),
-      'A game continues beyond its draw.');
-    applyMove(chess, uci);
+    requireBackup(!chess.isThreefoldRepetition() && !chess.isInsufficientMaterial() && !chess.isDrawByFiftyMoves(),
+      subject + ' continues after it was drawn.');
+    requireBackup(!moveProblem(chess, uci), subject + ' contains an illegal move.');
     if ((ply + 1) % 8 === 0) yield;
   }
   const final = outcome(chess, game.playerColor);
   if (!completed) {
-    requireValue(final === null, 'The active game has already ended.');
+    requireBackup(final === null, 'The unfinished game in this backup has already ended.');
     return;
   }
-  requireValue(timestamp(game.endedAt) && game.endedAt >= game.startedAt, 'A finish date is invalid.');
+  requireBackup(timestamp(game.endedAt) && game.endedAt >= game.startedAt, subject + ' has an invalid finish date.');
+  const mismatch = subject + ' has a result that does not match its final position.';
   if (game.reason === 'resignation') {
-    requireValue(final === null && game.result === 'loss', 'The resignation result is invalid.');
+    requireBackup(final === null && game.result === 'loss', mismatch);
     return;
   }
-  requireValue(final && final.reason === game.reason && final.result === game.result,
-    'A recorded result disagrees with the final position.');
+  requireBackup(final && final.reason === game.reason && final.result === game.result, mismatch);
 }
 
 function readBackup(text) {
   try {
-    requireValue(text.length <= MAX_BACKUP_BYTES, 'The file is larger than 50 MB.');
-    const data = JSON.parse(text);
-    requireValue(data?.format === BACKUP_FORMAT && data.version === BACKUP_VERSION,
-      'Choose an Offline Chess version 1 backup.');
-    requireValue(hasFields(data, ['format', 'version', 'active', 'games']) && Array.isArray(data.games),
-      'The backup has missing or unknown fields.');
-    requireValue(data.games.length <= MAX_BACKUP_GAMES, 'The backup holds more than 100,000 games.');
+    requireBackup(typeof text === 'string', NOT_A_BACKUP, '');
+    requireBackup(text.length <= MAX_BACKUP_BYTES, 'The file is larger than 50 MB.', '');
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      // A PGN, a photo or a cut-off download all end up here.
+      throw new BackupProblem(NOT_A_BACKUP);
+    }
+    requireBackup(data?.format === BACKUP_FORMAT, NOT_A_BACKUP, '');
+    requireBackup(!(Number.isInteger(data.version) && data.version > BACKUP_VERSION),
+      'This backup uses a newer format than this version of Offline Chess can read.',
+      'Update the app, then import it again.');
+    requireBackup(data.version === BACKUP_VERSION && hasFields(data, ['format', 'version', 'active', 'games'])
+      && Array.isArray(data.games), 'This backup has missing or unexpected details.');
+    requireBackup(data.games.length <= MAX_BACKUP_GAMES, 'The backup holds more than 100,000 games.', '');
     return data;
   } catch (error) {
-    const message = error instanceof SyntaxError ? 'The file is not valid JSON.' : error.message;
-    throw new Error('Could not import this backup. ' + message);
+    throw importFailure(error);
   }
 }
 
@@ -198,7 +245,7 @@ function* verifyBackup(data) {
     const ids = new Set();
     let checked = 0;
     function* verify(game, completed) {
-      requireValue(!ids.has(game?.id), 'The backup contains a duplicate game.');
+      requireBackup(!ids.has(game?.id), 'This backup contains the same game twice.');
       for (const _ of checkBackupGame(game, completed)) yield checked;
       ids.add(game.id);
       freezeGame(game);
@@ -207,7 +254,7 @@ function* verifyBackup(data) {
     for (const game of data.games) yield* verify(game, true);
     if (data.active !== null) yield* verify(data.active, false);
   } catch (error) {
-    throw new Error('Could not import this backup. ' + error.message);
+    throw importFailure(error);
   }
 }
 

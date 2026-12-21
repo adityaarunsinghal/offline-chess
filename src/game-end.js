@@ -194,7 +194,7 @@ function animateResult(board, record, unit, lead, animations) {
  * Board animation followed by the result modal for a game that just ended in this tab.
  * Nothing is stored: a reload, a returning visit or an imported archive never calls show().
  */
-export function createGameEnd({ board, dialog, dialogBody, heading, openDialog, getState, canShow, onNewGame, onReview }) {
+export function createGameEnd({ board, dialog, dialogBody, announcer, openDialog, getState, canShow, onNewGame, onReview }) {
   const finished = id => {
     const { active, games } = getState();
     return !active && games.at(-1)?.id === id ? games.at(-1) : null;
@@ -223,23 +223,23 @@ export function createGameEnd({ board, dialog, dialogBody, heading, openDialog, 
   function show(gameId) {
     const record = finished(gameId);
     if (!record || !canShow()) return;
-    // The modal's title and description announce the result. Keep the board heading, which
-    // changed in this same task, from announcing it as well.
-    const live = heading.getAttribute('aria-live');
-    heading.setAttribute('aria-live', 'off');
-    const restoreHeading = () => {
-      if (live === null) heading.removeAttribute('aria-live');
-      else heading.setAttribute('aria-live', live);
+    // The modal's title and description announce the result. Keep the board's own
+    // announcement, which changed in this same task, from saying it as well.
+    const live = announcer.getAttribute('aria-live');
+    announcer.setAttribute('aria-live', 'off');
+    const restoreAnnouncer = () => {
+      if (live === null) announcer.removeAttribute('aria-live');
+      else announcer.setAttribute('aria-live', live);
     };
     const open = unit => {
       if (finished(gameId) !== record || !canShow()) {
-        restoreHeading();
+        restoreAnnouncer();
         return;
       }
       try {
         reveal(record, unit);
       } finally {
-        setTimeout(restoreHeading, 400);
+        setTimeout(restoreAnnouncer, 400);
       }
     };
 

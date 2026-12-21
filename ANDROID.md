@@ -36,6 +36,20 @@ The first official release's public signing certificate has SHA-256 fingerprint 
 
 Increment the numeric `major.minor.patch` version in the package and lockfile for each published update, and set `android.versionCode` in `package.json` to `major × 1,000,000 + minor × 1,000 + patch`. The build stops if the two disagree. Keep the package ID and virtual app origin stable so the existing install can reuse its data.
 
+## Publish a release
+
+Tag the release commit as `v<version>`, build the signed APK, and attach it to the GitHub release under the fixed name `offline-chess.apk`. The fixed name keeps the README's download link pointing at the newest version.
+
+```sh
+npm ci && npm run build && npm test && npm run test:browser
+npm run android
+cp .local/releases/offline-chess-<version>.apk /tmp/offline-chess.apk
+shasum -a 256 /tmp/offline-chess.apk
+gh release create v<version> /tmp/offline-chess.apk --title "Offline Chess <version>" --notes-file notes.md
+```
+
+Put the SHA-256 and the signing certificate fingerprint in the release notes. Add a matching `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt` of 500 characters or fewer before tagging, because store tooling reads it from the tag.
+
 ## Emulator checks
 
 Use a disposable emulator with Android System WebView. Build a separate package with WebView debugging enabled using the following command.

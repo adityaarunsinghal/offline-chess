@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { summarizeActivity } from '../src/insights.js';
+import { inTimeZone, moduleUrl } from './time-zone.js';
 
 const end = (day, hour = 12, minute = 0) => new Date(2026, 11, day, hour, minute).getTime();
 const now = end(20);
@@ -50,4 +51,40 @@ test('an empty period has no percentage or attributed opening', () => {
     total: 0, wins: 0, draws: 0, losses: 0, activeDays: 0,
     scoreRate: null, weekdayCounts: [0, 0, 0, 0, 0, 0, 0], openings: [],
   });
+});
+
+test('a period that begins or ends on a day without a midnight still covers whole local days', () => {
+  // Clocks in Cairo skip from 00:00 to 01:00 on 24 April 2026, and in Santiago on 6 September 2026.
+  for (const [zone, month, changeDay] of [['Africa/Cairo', 3, 24], ['America/Santiago', 8, 6]]) {
+    const counted = inTimeZone(zone, `
+      const { summarizeActivity } = await import(${moduleUrl('insights.js')});
+      const { buildTrend } = await import(${moduleUrl('trends.js')});
+      const changeDay = ${changeDay};
+      const at = (day, hour, minute = 0) => new Date(2026, ${month}, day, hour, minute).getTime();
+      // Whether a game that finished at this moment falls in the seven days ending today,
+      // according to Activity and according to Trends.
+      const counts = (endedAt, now) => {
+        const games = [{ id: 'game', endedAt, level: { id: 'club', name: 'Club', rating: 1250 },
+          result: 'win', moves: ['e2e4'], playerColor: 'w' }];
+        return [summarizeActivity(games, 7, now).total, buildTrend(games, { metric: 'games', days: 7, now }).games];
+      };
+      const onChangeDay = at(changeDay, 12), sixDaysLater = at(changeDay + 6, 12);
+      return {
+        firstInstantOfChangeDay: new Date(2026, ${month}, changeDay).getHours(),
+        // Today is the day of the change. The first of the seven days starts at its own midnight.
+        dayBeforeTheWindow: counts(at(changeDay - 7, 23, 50), onChangeDay),
+        firstHalfHourOfTheWindow: counts(at(changeDay - 6, 0, 30), onChangeDay),
+        lastHalfHourOfToday: counts(at(changeDay, 23, 30), onChangeDay),
+        firstHalfHourOfTomorrow: counts(at(changeDay + 1, 0, 30), onChangeDay),
+        // The day of the change is the first of the seven. It starts at 01:00.
+        eveningBeforeTheChange: counts(at(changeDay - 1, 23, 50), sixDaysLater),
+        firstMinutesAfterTheChange: counts(at(changeDay, 1, 10), sixDaysLater),
+      };`);
+    assert.deepEqual(counted, {
+      firstInstantOfChangeDay: 1,
+      dayBeforeTheWindow: [0, 0], firstHalfHourOfTheWindow: [1, 1],
+      lastHalfHourOfToday: [1, 1], firstHalfHourOfTomorrow: [0, 0],
+      eveningBeforeTheChange: [0, 0], firstMinutesAfterTheChange: [1, 1],
+    }, zone);
+  }
 });

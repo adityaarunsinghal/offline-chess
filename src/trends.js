@@ -1,4 +1,5 @@
-import { getStats, PLACEMENT_GAMES, replayGame } from './model.js';
+import { setDisabledStates } from './insights.js';
+import { getStats, PLACEMENT_GAMES, replayGame, STARTING_RATING } from './model.js';
 
 const DAY = 86_400_000;
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -10,7 +11,7 @@ const monthWithYear = new Intl.DateTimeFormat(undefined, { month: 'short', year:
 const groups = {
   'Rating': {
     rating: ['Practice rating', 'Your rating after the last game, carried forward until you play again.', 'rating'],
-    peak: ['Peak rating', 'Your highest post-game rating up to each date.', 'rating'],
+    peak: ['Peak rating', 'The highest rating you have held up to each date, counting the ' + STARTING_RATING + ' you start with.', 'rating'],
     change: ['Rating change', 'Rating points gained or lost in the selected games.', 'change'],
     placement: ['Placement games left', 'Games remaining until you finish your first ten placement games.', 'games'],
   },
@@ -59,7 +60,8 @@ function chronologicalArchive(games) {
   // Stable sort retains archive order when two games share their finish timestamp.
   const ordered = [...games].sort((a, b) => a.endedAt - b.endedAt);
   const ratings = new Map(getStats({ games }).ratingHistory.map(item => [item.gameId, item]));
-  let peak = -Infinity, streak = 0, bestStreak = 0;
+  // The starting rating counts toward the peak, so the peak never sits below it.
+  let peak = STARTING_RATING, streak = 0, bestStreak = 0;
   return ordered.map((game, index) => {
     const { rating, change } = ratings.get(game.id);
     peak = Math.max(peak, rating);
@@ -353,8 +355,7 @@ function drawGraph(chart, trend, initialIndex, onSelect) {
     plot.setAttribute('aria-valuenow', String(active + 1));
     plot.setAttribute('aria-valuetext', date.textContent + ', ' + value.textContent + ', ' + note.textContent);
     cursor.style.left = x(active) + '%';
-    stepBack.disabled = active === 0;
-    stepNext.disabled = active === buckets.length - 1;
+    setDisabledStates([stepBack, stepNext], [active === 0, active === buckets.length - 1], plot);
     onSelect(bucket.start);
   }
 
@@ -467,8 +468,11 @@ export function renderTrends(container, state, qualityStore) {
     const focusLabel = chart.contains(document.activeElement) ? document.activeElement.getAttribute('aria-label') : null;
     drawGraph(chart, trend, index, day => { selectedDay = day; });
     if (focusLabel) {
+      // A redraw can leave the stepper that had focus disabled. Keep focus in the chart.
       const target = [...chart.querySelectorAll('[aria-label]')].find(node => node.getAttribute('aria-label') === focusLabel);
-      if (target && !target.disabled) target.focus({ preventScroll: true });
+      const usable = target && !target.disabled ? target
+        : chart.querySelector('.pc-trend-step:not(:disabled)') ?? chart.querySelector('.pc-trend-plot');
+      usable?.focus({ preventScroll: true });
     }
   }
   render();

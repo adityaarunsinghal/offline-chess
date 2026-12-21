@@ -59,7 +59,7 @@ export function renderQualitySummary(container, quality, record) {
   const method = element('details', 'pc-quality-method');
   const methodTitle = element('summary', 'pc-quality-method-title', 'How moves are rated');
   const methodCopy = element('p', 'pc-quality-method-copy',
-    'The engine searches every legal move to the same limited depth on this device. Best includes ties for the highest score. Good stays within one pawn of that score or keeps the same forced-mate outcome. A miss loses more than a pawn of value, misses a forced mate or allows an avoidable mate. A deeper search may find another line.');
+    'The engine compares every legal move to the same limited depth on this device and follows exchanges until the position is quiet. Best includes ties for the highest score. Good gives up less than 10 points of estimated winning chance or keeps the same forced-mate outcome. A miss gives up 10 points or more, misses a forced mate or allows an avoidable mate. From a level position 10 points is a little more than a pawn. In a game already won or lost the same material counts for less. A deeper search may find another line.');
   const exclusions = element('p', 'pc-quality-method-copy', perGame
     ? 'Only your moves with at least two legal options count.'
     : 'Percentages use the number of analyzed choices across your finished games. A forced move has only one legal option and is excluded from the tally.');
@@ -83,7 +83,7 @@ export function renderQualitySummary(container, quality, record) {
 const moveRatings = { best: 'Best move', good: 'Good move', miss: 'Miss', forced: 'Forced move' };
 
 export function renderSelectedMoveQuality(container, quality, record, move, index) {
-  let text = 'Select one of your moves to see its rating.';
+  let text = 'Select one of your moves to see the engine’s preferred move.';
   let category = '';
   if (move && move.color !== record.playerColor) text = 'Opponent’s move';
   else if (!hasPlayerMove(record)) text = '';

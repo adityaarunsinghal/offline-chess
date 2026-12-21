@@ -207,6 +207,86 @@ test('a legacy archive and a live Undo reach the real local evaluator through ve
     [0, 3, 'Qh4#']);
 });
 
+test('results saved by an earlier review method are reviewed again and removed', async t => {
+  const { page } = await session(t);
+  const receipt = await page.evaluate(async () => {
+    const { QUALITY_VERSION } = await import('/src/quality-engine.js');
+    const databaseName = 'review-method-change';
+    const earlier = 'garbo-review-1-depth3-tactical1-pawn100';
+    // Well-formed results for the same game, side and line. Only their version differs.
+    const stale = ['g1f3', 'f3g1', 'e2e4', 'f1c4'].map(uci => (
+      { category: 'miss', bestMove: uci, bestSan: uci, lossCp: 250, reason: 'score', depth: 3 }));
+    const request = indexedDB.open(databaseName, 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('games');
+    const db = await new Promise((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const transaction = (mode, work) => new Promise((resolve, reject) => {
+      const tx = db.transaction('games', mode);
+      const read = work(tx.objectStore('games'));
+      tx.oncomplete = () => resolve(read?.result);
+      tx.onabort = () => reject(tx.error);
+    });
+    await transaction('readwrite', store => { store.put(stale, JSON.stringify([earlier, white.id, 'w', white.moves.join(' ')])); });
+    const store = createQualityStore({ databaseName, createEngine: mockEngine });
+    store.setGames([white]);
+    const complete = new Promise(resolve => {
+      const unsubscribe = store.subscribe(() => {
+        if (store.summary().status === 'complete') { unsubscribe(); resolve(); }
+      });
+    });
+    store.setActive(true);
+    await complete;
+    const { best, good, miss, forced } = store.summary();
+    store.close();
+    const versions = (await transaction('readonly', games => games.getAllKeys())).map(key => JSON.parse(key)[0]);
+    db.close();
+    return { earlier, current: QUALITY_VERSION, reviewed: calls.map(call => call.played), counts: { best, good, miss, forced }, versions };
+  });
+  assert.notEqual(receipt.current, receipt.earlier);
+  assert.deepEqual(receipt.reviewed, ['g1f3', 'f3g1', 'e2e4', 'f1c4']);
+  assert.deepEqual(receipt.counts, { best: 1, good: 1, miss: 1, forced: 1 });
+  assert.deepEqual(receipt.versions, [receipt.current]);
+});
+
+test('a repeat that began with a pinned en-passant square reviews to the end, and a finished position is refused', async t => {
+  const { page } = await session(t);
+  const outcome = await page.evaluate(async () => {
+    const { replayGame } = await import('/src/model.js');
+    const line = text => {
+      const position = replayGame({ moves: [] });
+      return text.split(' ').map(san => position.move(san).lan);
+    };
+    // After 7. e4 the d4 pawn is pinned to its king and cannot capture on e3. chess.js counts
+    // that position apart from its two later repeats, so the game is not over at Black's last move.
+    const pinned = game('pinned', 'b', line('h4 d5 Rh3 d4 Rg3 Kd7 Rg4 Kc6 Nh3 Kb5 Ng1 Ka4 e4 Ka5 Nh3 Ka4 Ng1 Ka5 Nh3 Ka4 Ng1 Ka5'));
+    // The starting position for the third time, followed by one more move.
+    const finished = game('finished', 'w', line('Nf3 Nf6 Ng1 Ng8 Nf3 Nf6 Ng1 Ng8 Nf3'));
+    const settle = store => new Promise(resolve => {
+      const unsubscribe = store.subscribe(() => {
+        const summary = store.summary();
+        if (summary.status === 'complete' || summary.status === 'error') { unsubscribe(); resolve(summary); }
+      });
+    });
+    const result = {};
+    for (const record of [pinned, finished]) {
+      const store = createQualityStore({ databaseName: 'repetition-' + record.id });
+      store.setGames([record]);
+      const settled = settle(store);
+      store.setActive(true);
+      const { status, analyzed, total, warning } = await settled;
+      result[record.id] = { status, analyzed, total, warned: warning !== '',
+        last: store.moveAt(record, record.moves.length - 1)?.category ?? null };
+      store.close();
+    }
+    return result;
+  });
+  assert.deepEqual({ ...outcome.pinned, last: null }, { status: 'complete', analyzed: 11, total: 11, warned: false, last: null });
+  assert.ok(['best', 'good', 'miss'].includes(outcome.pinned.last));
+  assert.deepEqual(outcome.finished, { status: 'error', analyzed: 4, total: 5, warned: true, last: null });
+});
+
 test('a 300-game cache hydrates verified results in batches without rerunning the engine', async t => {
   const { page } = await session(t);
   const cdp = await page.context().newCDPSession(page);

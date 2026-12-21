@@ -8,6 +8,7 @@ import test from 'node:test';
 import { preview } from 'vite';
 import { chromium } from '@playwright/test';
 import { Chess } from 'chess.js';
+import { waitForHalfMoves } from './support.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const startingFen = new Chess().fen();
@@ -61,7 +62,7 @@ test('installed web app cold-starts from its complete cache and resumes an offli
   assert.equal(response.fromServiceWorker(), true);
   await page.locator('#board [data-square=e2]').click();
   await page.locator('#board [data-square=e4]').click();
-  await page.getByText('2 plies', { exact: true }).waitFor();
+  await waitForHalfMoves(page, 2);
   const firstLine = await activeMoves(page);
   assert.equal(firstLine[0], 'e2e4');
   assert.equal(firstLine.length, 2);
@@ -116,4 +117,30 @@ test('interrupted browser cache installation offers a working retry', async t =>
   failEngine = false;
   await page.getByRole('button', { name: 'Retry offline setup' }).click();
   await page.getByText('Ready offline', { exact: true }).waitFor();
+});
+
+test('a browser that refuses offline setup is told so in plain words, with the retry still offered', async t => {
+  const server = await preview({ root, logLevel: 'error', preview: { host: '127.0.0.1', port: 0 } });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const shown = async (options, refuse) => {
+    const context = await browser.newContext(options);
+    const page = await context.newPage();
+    if (refuse) {
+      await page.addInitScript(() => {
+        navigator.serviceWorker.register = () => Promise.reject(new DOMException('The operation is insecure.', 'SecurityError'));
+      });
+    }
+    await page.goto(server.resolvedUrls.local[0]);
+    await page.locator('#app-menu').click();
+    await page.getByText('Offline setup interrupted', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Retry offline setup' }).waitFor();
+    const note = await page.locator('#install-controls .field-note').textContent();
+    await context.close();
+    return note;
+  };
+  // Registration that yields nothing, and one the browser rejects in its own words.
+  assert.equal(await shown({ serviceWorkers: 'block' }), 'This browser did not allow offline setup.');
+  assert.equal(await shown({}, true), 'Offline setup could not finish in this browser.');
 });

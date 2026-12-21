@@ -64,6 +64,19 @@ function openCache(factory, name) {
   });
 }
 
+// A changed review method saves under a new version and never reads the earlier keys.
+// Remove those results so that each method does not leave its predecessor's on the device.
+function dropOtherVersions(db) {
+  try {
+    const current = JSON.stringify([QUALITY_VERSION]).slice(0, -1) + ',';
+    const store = db.transaction('games', 'readwrite').objectStore('games');
+    store.delete(IDBKeyRange.upperBound(current, true));
+    store.delete(IDBKeyRange.lowerBound(current + '\uffff', true));
+  } catch {
+    // Unread results only take up space. Review continues without this cleanup.
+  }
+}
+
 function readBatch(db, entries) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction('games', 'readonly');
@@ -126,10 +139,14 @@ async function advance(cursor, game, ply, signal) {
   let sliceStart = performance.now();
   while (cursor.ply < ply && !signal.aborted) {
     const uci = game.moves[cursor.ply];
+    // chess.js counts a position with an en-passant square it cannot use, such as a pinned
+    // capture, apart from the same placement later, but leaves that square out of its usual
+    // FEN. Writing the square keeps the reviewer's repetition count equal to the rules' count.
+    const before = cursor.chess.fen({ forceEnpassantSquare: true });
     const move = cursor.chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
     if (move.lan !== uci) throw new Error('Invalid archive move.');
     if (move.piece === 'p' || move.captured) cursor.history.length = 0;
-    else cursor.history.push(move.before);
+    else cursor.history.push(before);
     cursor.ply++;
     if (performance.now() - sliceStart >= 6) {
       await idle(signal);
@@ -219,6 +236,7 @@ export function createQualityStore(options = {}) {
         cacheFailed = true;
         stop();
       };
+      dropOtherVersions(db);
     }
     const unread = [...entries.values()].filter(entry => pending(entry) && !entry.loaded);
     for (let i = 0; i < unread.length && !signal.aborted; i += 32) {

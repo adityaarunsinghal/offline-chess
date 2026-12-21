@@ -68,3 +68,17 @@ test('the calendar spans seasonal clock changes and adapts long archives to a bo
     for (let i = 1; i < all.buckets.length; i++) assert.equal(all.buckets[i].start, all.buckets[i - 1].end + 1);
   }
 });
+
+test('the peak series counts the starting rating, matches Stats, and follows the rating once it climbs', () => {
+  const beginner = { id: 'beginner', name: 'Beginner', rating: 450 };
+  const games = [game(at(10), 'loss', 'w', undefined, beginner), game(at(11)), game(at(12), 'loss'), game(at(13)), game(at(14))];
+  const series = metric => buildTrend(games, { metric, days: 7, now: at(14) }).buckets.map(bucket => bucket.value);
+  assert.deepEqual(series('rating'), [null, null, 1137, 1179, 1153, 1194, 1231]);
+  // The peak used to read 1137, 1179, 1179, 1194, 1231: below the 1200 the player began with.
+  assert.deepEqual(series('peak'), [null, null, 1200, 1200, 1200, 1200, 1231]);
+  for (let count = 1; count <= games.length; count++) {
+    const played = games.slice(0, count);
+    const lastValue = buildTrend(played, { metric: 'peak', days: null }).buckets.at(-1).value;
+    assert.equal(lastValue, getStats({ games: played }).peakRating);
+  }
+});

@@ -26,7 +26,8 @@ function positionForSearch(chess) {
 }
 
 function fallbackMove(legalMoves) {
-  // Keep play moving if a worker cannot start. The rules library supplies all candidates.
+  // Keep play moving when the engine finishes its search without a move the rules accept.
+  // The rules library supplies all candidates.
   let best = legalMoves[0]
   let bestScore = -Infinity
   for (const move of legalMoves) {
@@ -42,6 +43,15 @@ function fallbackMove(legalMoves) {
     }
   }
   return best
+}
+
+// The engine never answered: its script did not load, it crashed, or it stayed silent
+// until the deadline. A weaker mover must not stand in for the opponent the game is rated
+// against, so the caller offers a retry instead.
+function engineUnavailable() {
+  const error = new Error('The chess engine did not respond.')
+  error.name = 'EngineUnavailableError'
+  return error
 }
 
 export function cancelBotMove() {
@@ -75,14 +85,17 @@ export async function getBotMove(chess, levelId) {
       reject(new DOMException('Bot search canceled', 'AbortError'))
     }
 
-    function finish() {
+    // `searched` is true only when the worker reports that its search is complete.
+    function finish(searched = false) {
       if (settled) return
       if (chess.fen() !== position.fen) {
         cancel()
         return
       }
       release()
-      resolve(coordinates(candidate ?? fallbackMove(legalMoves)))
+      if (candidate) resolve(coordinates(candidate))
+      else if (searched) resolve(coordinates(fallbackMove(legalMoves)))
+      else reject(engineUnavailable())
     }
 
     pendingSearch = { cancel }
@@ -93,13 +106,13 @@ export async function getBotMove(chess, levelId) {
         // Verify every engine line against the original chess.js position, including underpromotions.
         const legal = legalMoves.find(move => move.lan === data?.move)
         if (legal) candidate = legal
-        if (data?.done) finish()
+        if (data?.done) finish(true)
       }
       worker.onerror = event => {
         event.preventDefault()
         finish()
       }
-      worker.onmessageerror = finish
+      worker.onmessageerror = () => finish()
       timer = setTimeout(finish, settings.thinkMs + 1000)
       worker.postMessage({ position, settings })
     } catch {

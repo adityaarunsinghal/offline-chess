@@ -7,6 +7,7 @@ import { after, before, test } from 'node:test';
 import { chromium, expect } from '@playwright/test';
 import { createServer } from 'vite';
 import { getStats } from '../src/model.js';
+import { waitForHalfMoves } from './support.mjs';
 
 const beginner = { id: 'beginner', name: 'Beginner', rating: 450 };
 const casual = { id: 'casual', name: 'Casual', rating: 850 };
@@ -206,9 +207,10 @@ test('a win spreads amber from the mated king, then opens a small labelled modal
   await move(page, 'h5', 'f7');
   await page.locator('#board[data-game-end="win"]').waitFor();
   assert.equal((await boardState(page)).modal, false);
-  // The modal will announce the result, so the board heading stays quiet while it changes.
+  // The modal will announce the result, so the board's own announcement stays quiet while it changes.
   assert.equal(await page.locator('#match-title').textContent(), 'You won');
-  assert.equal(await page.locator('#match-title').getAttribute('aria-live'), 'off');
+  assert.equal(await page.locator('#match-announcer').textContent(), 'You won');
+  assert.equal(await page.locator('#match-announcer').getAttribute('aria-live'), 'off');
 
   const length = await scrub(page, 0);
   assert.ok(length >= 240 * 2.5 && length <= 240 * 5, 'Normal speed should take about a second: ' + length);
@@ -260,7 +262,7 @@ test('a win spreads amber from the mated king, then opens a small labelled modal
 
   await page.keyboard.press('Escape');
   await modal.waitFor({ state: 'hidden' });
-  await page.waitForFunction(() => document.querySelector('#match-title').getAttribute('aria-live') === 'polite');
+  await page.waitForFunction(() => document.querySelector('#match-announcer').getAttribute('aria-live') === 'polite');
 
   // Coming back to the finished board, or reopening the app, shows the position and nothing more.
   const before = await boardState(page);
@@ -275,7 +277,7 @@ test('a win spreads amber from the mated king, then opens a small labelled modal
   await page.getByRole('heading', { name: 'You won' }).waitFor();
   await page.waitForTimeout(350);
   assert.deepEqual(await boardState(page), { sequence: null, running: 0, created: 0, modal: false });
-  assert.equal(await page.locator('#match-title').getAttribute('aria-live'), 'polite');
+  assert.equal(await page.locator('#match-announcer').getAttribute('aria-live'), 'polite');
 });
 
 test('a loss to the bot’s mating move plays in about a second by itself and Android Back closes the modal', async t => {
@@ -378,12 +380,12 @@ test('resigning tips your king, a tap skips to the modal, and New game leaves pl
   await page.getByRole('button', { name: 'Start game' }).tap();
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
   await page.getByRole('heading', { name: 'Your move' }).waitFor();
-  assert.equal(await page.locator('#match-title').getAttribute('aria-live'), 'polite');
+  assert.equal(await page.locator('#match-announcer').getAttribute('aria-live'), 'polite');
   await move(page, 'e2', 'e4');
-  await page.getByText('2 plies', { exact: true }).waitFor();
+  await waitForHalfMoves(page, 2);
   await page.getByRole('button', { name: 'Undo', exact: true }).tap();
   await page.locator('#board [data-square="e2"] img').waitFor();
-  assert.equal(await page.locator('#ply-count').textContent(), '');
+  assert.equal(await page.locator('#move-count').textContent(), '');
   assert.deepEqual(await boardState(page).then(({ sequence, modal }) => [sequence, modal]), [null, false]);
 });
 
@@ -574,7 +576,7 @@ test('switching apps mid-sequence still shows the modal once, leaving the board 
   await page.getByRole('heading', { name: 'You lost' }).waitFor();
   await page.waitForTimeout(350);
   assert.deepEqual(await boardState(page).then(({ sequence, running, modal }) => [sequence, running, modal]), [null, 0, false]);
-  assert.equal(await page.locator('#match-title').getAttribute('aria-live'), 'polite');
+  assert.equal(await page.locator('#match-announcer').getAttribute('aria-live'), 'polite');
 });
 
 test('a board that cannot play the sequence still gets its result modal and is left clean', async t => {
@@ -597,5 +599,5 @@ test('a board that cannot play the sequence still gets its result modal and is l
   assert.deepEqual(await page.evaluate(() => window.reported), ['This image cannot animate']);
   assert.equal(await page.locator('#dialog').evaluate(dialog => dialog.getAnimations().length), 0);
   assert.deepEqual(await shownFigures(page), expectedFigures(await storedGames(page)));
-  await page.waitForFunction(() => document.querySelector('#match-title').getAttribute('aria-live') === 'polite');
+  await page.waitForFunction(() => document.querySelector('#match-announcer').getAttribute('aria-live') === 'polite');
 });

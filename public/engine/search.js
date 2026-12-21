@@ -1,6 +1,16 @@
 // This classic worker loads from the app's own assets in both the PWA and the APK.
 importScripts('./garbochess.js')
 
+// GarboChess clears the en-passant square before it rejects a castle through an attacked square.
+// Left alone, a position that offers both loses its en-passant capture and no longer matches the game.
+const garboMakeMove = MakeMove
+MakeMove = function (move) {
+  const enPassant = g_enPassentSquare
+  if (garboMakeMove(move)) return true
+  g_enPassentSquare = enPassant
+  return false
+}
+
 // A short search on a phone needs only a fraction of the upstream four million slots.
 g_hashSize = 1 << 17
 g_hashMask = g_hashSize - 1

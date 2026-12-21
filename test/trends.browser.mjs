@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { chromium } from '@playwright/test';
-import { preview } from 'vite';
+import { createServer, preview } from 'vite';
+
+// Chromium drops focus from a disabled control when it next renders, not when it is disabled.
+const nextFrames = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+const focused = page => page.evaluate(() => {
+  const node = document.activeElement;
+  return node === document.body ? 'page body' : (node.getAttribute('aria-label') ?? node.textContent);
+});
 
 test('Trends opens from Stats, exposes dates, and fits archived names and controls on a phone', async t => {
   const server = await preview({ logLevel: 'error', preview: { host: '127.0.0.1', port: 0 } });
@@ -101,5 +111,131 @@ test('Trends opens from Stats, exposes dates, and fits archived names and contro
   await statistic.selectOption('coverage');
   await page.getByText('Daily · 3 games · 3/3 moves analyzed', { exact: true }).waitFor();
   assert.equal(await readout.textContent(), '100%');
+  assert.deepEqual(errors, []);
+});
+
+// Three losses to Beginner on the last three days take the rating from 1200 to 1137, 1074 and 1012.
+async function openTrendsAfterThreeLosses(t) {
+  const server = await preview({ logLevel: 'error', preview: { host: '127.0.0.1', port: 0 } });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, locale: 'en-US' });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const level = { id: 'beginner', name: 'Beginner', rating: 450 };
+  const games = [2, 1, 0].map(daysAgo => {
+    const finished = new Date();
+    finished.setDate(finished.getDate() - daysAgo);
+    return { id: 'loss-' + daysAgo, startedAt: +finished, endedAt: +finished, level, moves: ['e2e4', 'e7e5'], playerColor: 'w', result: 'loss', reason: 'resignation' };
+  });
+  await page.goto(server.resolvedUrls.local[0] + '#stats');
+  await page.locator('#backup-file').setInputFiles({
+    name: 'losses.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ format: 'pocket-chess', version: 1, active: null, games })),
+  });
+  await page.getByRole('dialog').getByRole('button', { name: 'Import backup' }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: 'Trends', exact: true }).click();
+  await page.getByRole('button', { name: '7 days', exact: true }).click();
+  return { page, errors };
+}
+
+test('a player who has only lost sees a peak of 1200 on Stats and in Trends, never a peak below the start', async t => {
+  const { page, errors } = await openTrendsAfterThreeLosses(t);
+  const plot = page.getByRole('slider');
+  const readout = page.locator('.pc-trend-value');
+  const values = async () => {
+    const seen = [];
+    await plot.focus();
+    for (const key of ['Home', ...new Array(6).fill('ArrowRight')]) {
+      await page.keyboard.press(key);
+      seen.push(await readout.textContent());
+    }
+    return seen;
+  };
+  assert.deepEqual(await values(), ['—', '—', '—', '—', '1,137', '1,074', '1,012']);
+  await page.getByLabel('Statistic', { exact: true }).selectOption('peak');
+  assert.equal(await page.locator('.pc-trend-definition').textContent(),
+    'The highest rating you have held up to each date, counting the 1200 you start with.');
+  assert.deepEqual(await values(), ['—', '—', '—', '—', '1,200', '1,200', '1,200']);
+  await page.locator('#close-dialog').click();
+  assert.equal(await page.locator('.rating-value').textContent(), '1012');
+  await page.getByText('Peak 1200 · Started at 1200', { exact: true }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('the Trends date steppers pass keyboard focus to each other at the first and last date', async t => {
+  const { page, errors } = await openTrendsAfterThreeLosses(t);
+  const plot = page.getByRole('slider');
+  const previous = page.getByRole('button', { name: 'Previous date' });
+  assert.equal(await plot.getAttribute('aria-valuenow'), '7');
+  await previous.focus();
+  for (let step = 0; step < 6; step++) await page.keyboard.press('Enter');
+  await nextFrames(page);
+  assert.equal(await plot.getAttribute('aria-valuenow'), '1');
+  assert.equal(await previous.isDisabled(), true);
+  assert.equal(await focused(page), 'Next date');
+  await page.keyboard.press('Enter');
+  assert.equal(await plot.getAttribute('aria-valuenow'), '2');
+  for (let step = 0; step < 5; step++) await page.keyboard.press('Enter');
+  await nextFrames(page);
+  assert.equal(await plot.getAttribute('aria-valuenow'), '7');
+  assert.equal(await focused(page), 'Previous date');
+  await page.keyboard.press(' ');
+  assert.equal(await plot.getAttribute('aria-valuenow'), '6');
+  assert.deepEqual(errors, []);
+});
+
+test('a stepper that a redrawn chart disables passes focus to the other stepper', async t => {
+  const cache = await mkdtemp(path.join(tmpdir(), 'offline-chess-trends-'));
+  t.after(() => rm(cache, { recursive: true, force: true }));
+  const server = await createServer({
+    configFile: false, cacheDir: cache, logLevel: 'error', server: { host: '127.0.0.1', port: 0 },
+  });
+  await server.listen();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/trends-fixture', route => route.fulfill({
+    contentType: 'text/html',
+    body: '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><main id="root"></main>',
+  }));
+  await page.goto(server.resolvedUrls.local[0] + 'trends-fixture');
+  await page.evaluate(async () => {
+    await import('/src/style.css');
+    await import('/src/insights.css');
+    await import('/src/trends.css');
+    const { renderTrends } = await import('/src/trends.js');
+    const level = { id: 'club', name: 'Club', rating: 1250 };
+    const games = [3, 2, 1, 0].map(daysAgo => {
+      const finished = new Date();
+      finished.setDate(finished.getDate() - daysAgo);
+      return { id: 'game-' + daysAgo, endedAt: +finished, level, moves: ['e2e4'], playerColor: 'w', result: 'loss', reason: 'resignation' };
+    });
+    const update = renderTrends(document.querySelector('#root'), { games });
+    // Another tab replaces the archive with one that no longer holds the earliest game.
+    window.dropEarliestGame = () => update({ games: games.slice(1) });
+  });
+  const plot = page.getByRole('slider');
+  await page.getByRole('button', { name: 'All time', exact: true }).click();
+  assert.equal(await plot.getAttribute('aria-valuemax'), '4');
+  await page.getByRole('button', { name: 'Previous date' }).focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  assert.equal(await plot.getAttribute('aria-valuenow'), '2');
+  assert.equal(await focused(page), 'Previous date');
+  await page.evaluate(() => window.dropEarliestGame());
+  await nextFrames(page);
+  // The selected date is now the first of three, so Previous date has nowhere to go.
+  assert.equal(await plot.getAttribute('aria-valuemax'), '3');
+  assert.equal(await plot.getAttribute('aria-valuenow'), '1');
+  assert.equal(await page.getByRole('button', { name: 'Previous date' }).isDisabled(), true);
+  assert.equal(await focused(page), 'Next date');
+  await page.keyboard.press('Enter');
+  assert.equal(await plot.getAttribute('aria-valuenow'), '2');
   assert.deepEqual(errors, []);
 });

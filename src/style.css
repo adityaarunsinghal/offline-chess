@@ -52,6 +52,14 @@ h1, h2 {
   letter-spacing: -.012em;
 }
 svg.icon { display: inline-block; flex: none; width: 1.16em; height: 1.16em; vertical-align: middle; }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 
 .masthead {
   padding: env(safe-area-inset-top) max(22px, env(safe-area-inset-right)) 0 max(22px, env(safe-area-inset-left));
@@ -68,6 +76,7 @@ svg.icon { display: inline-block; flex: none; width: 1.16em; height: 1.16em; ver
 }
 .brand {
   display: flex;
+  align-self: stretch;
   align-items: center;
   gap: 10px;
   font: 700 1.92rem/1 var(--display);
@@ -103,8 +112,8 @@ svg.icon { display: inline-block; flex: none; width: 1.16em; height: 1.16em; ver
 .icon-button {
   display: inline-grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: 48px;
+  height: 48px;
   flex: none;
   padding: 0;
   border: 1px solid var(--line);
@@ -146,7 +155,7 @@ main {
   background: var(--paper);
   color: var(--ink);
 }
-.seat:has(.stone.black) { background: var(--ink); color: white; }
+.seat[data-side="b"] { background: var(--ink); color: white; }
 .seat .token {
   width: 36px;
   height: 36px;
@@ -166,11 +175,8 @@ main {
 }
 .seat strong { font: 700 1.48rem/1 var(--display); }
 .seat .seat-sub { color: var(--muted); font-size: .79rem; line-height: 1.25; }
-.seat:has(.stone.black) .seat-sub { color: #bdccd9; }
+.seat[data-side="b"] .seat-sub { color: #bdccd9; }
 .side-name {
-  display: flex;
-  align-items: center;
-  gap: 7px;
   flex: none;
   margin-left: auto;
   font-size: .72rem;
@@ -187,8 +193,6 @@ main {
   background: white;
 }
 .stone.black { background: var(--ink); border-color: var(--ink); }
-.seat .stone { border-color: #5c7087; }
-.seat .stone.black { background: #0c1523; border-color: #c3cdd8; }
 
 .frame {
   display: grid;
@@ -256,7 +260,7 @@ main {
   background: var(--accent);
 }
 .match-header h1 { margin: 9px 0 6px; font-size: clamp(2.9rem, 5.7vw, 5rem); line-height: .96; }
-.match-header p, .dialog-copy { color: var(--muted); line-height: 1.45; }
+#match-guidance, .dialog-copy { color: var(--muted); line-height: 1.45; }
 #retry-bot { margin-top: 12px; }
 .match-actions, .dialog-actions, .backup-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .match-actions { grid-area: actions; container-type: inline-size; }
@@ -273,7 +277,7 @@ main {
   align-items: center;
   justify-content: center;
   gap: 7px;
-  min-height: 44px;
+  min-height: 48px;
   border: 1px solid #93a2b1;
   border-radius: 3px;
   padding: 9px 15px;
@@ -283,7 +287,7 @@ main {
 }
 .button.primary { border-color: var(--cobalt); background: var(--cobalt); color: white; }
 .button.danger { border-color: #aa3623; background: #aa3623; color: white; }
-.button.small { min-height: 44px; font-size: .84rem; padding: 7px 12px; }
+.button.small { font-size: .84rem; padding: 7px 12px; }
 @media (hover: hover) {
   .button:hover, .icon-button:hover { background: var(--wash); }
   .button.primary:hover { background: var(--cobalt-dark); }
@@ -339,7 +343,10 @@ dialog::backdrop { background: #0d1b30ad; }
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 14px 12px 21px;
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  padding: 10px 12px 10px 21px;
   background: var(--ink);
   color: white;
 }
@@ -355,7 +362,7 @@ select {
   appearance: none;
   -webkit-appearance: none;
   width: 100%;
-  min-height: 46px;
+  min-height: 48px;
   border: 1px solid #8596aa;
   border-radius: 3px;
   padding: 9px 36px 9px 12px;
@@ -376,7 +383,7 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
   justify-content: center;
   gap: 7px;
   flex: 1;
-  min-height: 44px;
+  min-height: 48px;
   border: 1px solid var(--line);
   border-radius: 2px;
   padding: 8px 4px;
@@ -397,7 +404,7 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .backup-actions:empty { display: none; }
 .promotions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; margin-top: 12px; }
 .promotions button { display: grid; min-width: 0; padding: 4px 2px 8px; border: 1px solid var(--line); border-radius: 2px; background: var(--wash); font-size: .8rem; }
-.promotions img { width: 100%; }
+.promotions img { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; }
 .dialog-error { margin-top: 12px; font-size: .88rem; }
 
 .stats { max-width: 975px; margin: auto; font-variant-numeric: tabular-nums; }
@@ -450,28 +457,58 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
     max-width: min(555px, max(315px, 67svh));
     margin-inline: auto;
   }
+  /* The status block keeps one height in every state, so the board under it never shifts
+     as the turn, the hint or a retry changes: one title line, the move number stacked
+     beside it, and room for two lines of guidance. */
   .match-header {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) fit-content(46%);
-    grid-template-areas: 'title turn' 'guide guide' 'retry retry';
-    gap: 5px 10px;
-    align-items: center;
+    gap: 5px;
     border: 0;
     padding: 0;
+    container-type: inline-size;
   }
-  #move-number { grid-area: turn; }
-  .match-header h1 { grid-area: title; margin: 0; font-size: clamp(2.1rem, 7.5vw, 2.8rem); }
-  .match-header p { grid-area: guide; font-size: .88rem; }
-  #retry-bot { grid-area: retry; justify-self: start; margin: 0; }
-  .match-header:has(#retry-bot[hidden]) { grid-template-areas: 'title turn' 'guide guide'; }
+  .match-heading {
+    display: flex;
+    flex-direction: row-reverse;
+    align-items: center;
+    gap: 10px;
+    min-height: 2rem;
+  }
+  .match-header h1 {
+    flex: 1 1 0;
+    min-width: 0;
+    margin: 0;
+    font-size: min(9.6vw, clamp(2.1rem, 7.5vw, 2.8rem));
+    font-size: min(10.5cqw, clamp(2.1rem, 7.5vw, 2.8rem));
+    white-space: nowrap;
+    overflow-x: clip;
+    text-overflow: ellipsis;
+  }
+  #move-number {
+    display: grid;
+    grid-template-columns: auto auto;
+    gap: 0 7px;
+    flex: none;
+    white-space: nowrap;
+  }
+  #move-number::before { grid-row: 1 / span 2; align-self: stretch; height: auto; }
+  #move-number > span { grid-column: 2; }
+  #move-number > .kicker-separator { display: none; }
+  .match-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    min-height: calc(2 * 1.45 * .88rem);
+  }
+  #match-guidance { flex: 1 1 0; min-width: 0; font-size: .88rem; }
+  /* The button is taller than two lines of text. It borrows from the gaps around its row. */
+  #retry-bot { flex: none; align-self: center; margin: -4px 0; }
   .table { width: 100%; }
   .seat { min-height: 42px; padding: 5px 11px 5px 6px; gap: 7px; }
   .seat .token { width: 30px; height: 30px; }
   .seat strong { font-size: 1.25rem; }
   .seat .identity { column-gap: 7px; }
   .seat .seat-sub { font-size: .74rem; }
-  .frame { grid-template-columns: 14px minmax(0, 1fr) 4px; grid-template-rows: 4px minmax(0, 1fr) 14px; }
-  .ranks, .files { font-size: 9px; }
   .match-actions { flex-wrap: nowrap; }
   .match-actions .button { padding-inline: 6px; }
   .scoresheet { margin-top: 2px; }
@@ -484,24 +521,47 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
   .summary-card { padding: 13px 16px; }
   .stats-columns { grid-template-columns: 1fr; margin: 19px 0; gap: 21px; }
   .stats-card + .stats-card { margin-top: 20px; }
-  .dialog-head { padding: 9px 10px 9px 15px; }
+  .dialog-head { padding: 7px 8px 7px 15px; }
   .dialog-head h2 { font-size: 1.85rem; }
   #dialog-body { padding: 16px; }
+}
+
+/* On phones, upright or on their side, coordinates sit inside the edge squares, as in Game
+   review, so the squares get the room the gutters used. */
+@media (max-width: 775px) and (min-height: 536px), (max-width: 539px), (orientation: landscape) and (max-height: 535px) and (min-width: 540px) {
+  .frame { grid-template-columns: 2px minmax(0, 1fr) 2px; grid-template-rows: 2px minmax(0, 1fr) 2px; }
+  .ranks, .files {
+    grid-column: 2;
+    grid-row: 2;
+    z-index: 1;
+    pointer-events: none;
+    font-size: clamp(8px, 2.4vmin, 10px);
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .ranks span { place-self: start; padding: 2px; }
+  .files span { place-self: end; padding: 2px; }
+  /* Pieces and the capture ring stay above the coordinates they share a square with. */
+  .square img:not(.pc-motion-traveler), .square.capture::after { z-index: 2; }
+}
+
+@media (max-width: 400px) {
+  /* Narrow phones give the board the room its squares need to be tapped accurately. */
+  main { padding-inline: max(8px, env(safe-area-inset-left)) max(8px, env(safe-area-inset-right)); }
 }
 
 @media (max-width: 360px) {
   .masthead-inner { gap: 3px; }
   .brand { gap: 5px; font-size: 1.22rem; }
   .brand-mark { width: 29px; height: 29px; }
-  .tabs a { min-width: 44px; padding-inline: 7px; }
+  .tabs a { min-width: 48px; padding-inline: 7px; }
   .tabs a[aria-current]::after { inset-inline: 6px; }
 }
 
 @media (orientation: landscape) and (max-height: 535px) and (min-width: 540px) {
-  .masthead-inner { height: 42px; }
+  .masthead-inner { height: 48px; }
   .brand { font-size: 1.42rem; }
   .brand-mark { width: 31px; height: 31px; }
-  .masthead .icon-button { height: 42px; }
   .tabs a[aria-current]::after { height: 3px; }
   main { padding: 6px max(14px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); }
   .play {
@@ -509,18 +569,16 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
     margin-inline: auto;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 8px clamp(16px, 3vw, 37px);
-    --table-width: min(100%, max(182px, calc(100svh - 118px)));
+    --table-width: min(100%, max(182px, calc(100svh - 120px)));
   }
   .table { justify-self: center; }
   .seat { min-height: 30px; padding: 2px 8px 2px 4px; gap: 6px; }
   .seat .token { width: 24px; height: 24px; }
   .seat strong { font-size: 1.08rem; }
   .seat .seat-sub, .side-name { font-size: .7rem; }
-  .frame { grid-template-columns: 12px minmax(0, 1fr) 3px; grid-template-rows: 3px minmax(0, 1fr) 12px; }
-  .ranks, .files { font-size: 8px; }
   .match-header { border-top-width: 3px; padding-top: 7px; }
   .match-header h1 { margin: 4px 0; font-size: 2.4rem; }
-  .match-header p { font-size: .84rem; }
+  #match-guidance { font-size: .84rem; }
   .match-actions { gap: 5px; }
   .match-actions .button { font-size: .81rem; padding: 6px; }
   .scoresheet { margin: 5px 0 0; }
@@ -530,7 +588,38 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
   .move-head > * { padding-block: 4px; }
   .empty-moves { padding: 7px 10px; }
   dialog { max-height: 95dvh; }
-  .dialog-head { padding: 5px 10px 5px 16px; }
+  .dialog-head { padding: 3px 8px 3px 16px; }
   .dialog-head h2 { font-size: 1.65rem; }
   #dialog-body { padding: 12px 16px; }
+}
+
+/* A phone on its side has width to spare and little height. The player strips stand beside
+   the board, like a clock, so the board can use the full height of the screen. */
+@media (orientation: landscape) and (max-height: 535px) and (min-width: 700px) {
+  .play {
+    --seat-column: 116px;
+    --table-width: min(
+      calc(100svh - 54px - env(safe-area-inset-top, 0px) - max(6px, env(safe-area-inset-bottom)) + var(--seat-column)),
+      calc(100vw - 272px - max(14px, env(safe-area-inset-left)) - max(14px, env(safe-area-inset-right))));
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .table {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--seat-column);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .frame { grid-column: 1; grid-row: 1 / 3; }
+  .seat {
+    grid-column: 2;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    gap: 3px 6px;
+    min-height: 0;
+    padding: 7px 8px;
+    overflow: hidden;
+  }
+  #top-seat { grid-row: 1; }
+  #bottom-seat { grid-row: 2; align-content: flex-end; }
+  .seat .identity { flex: 1 1 0; }
+  .side-name { flex-basis: 100%; margin-left: 0; }
 }

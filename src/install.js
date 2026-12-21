@@ -11,6 +11,9 @@ const subscribers = new Set();
 let deferredPrompt;
 let registering = false;
 
+// A sentence written for the person. The browser's own error text never reaches the screen.
+class SetupProblem extends Error {}
+
 function publish(next) {
   Object.assign(status, next);
   for (const subscriber of subscribers) subscriber({ ...status });
@@ -41,15 +44,16 @@ export async function prepareOffline() {
   publish({ error: null });
   try {
     const registration = await navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' });
+    if (!registration) throw new SetupProblem('This browser did not allow offline setup.');
     if (!registration.active) {
       const installing = registration.installing || registration.waiting;
-      if (!installing) throw new Error('Offline setup did not start.');
+      if (!installing) throw new SetupProblem('Offline setup did not start.');
       await new Promise((resolve, reject) => {
         function onChange() {
           if (installing.state === 'activated' || installing.state === 'redundant') {
             installing.removeEventListener('statechange', onChange);
             if (installing.state === 'activated') resolve();
-            else reject(new Error('The download was interrupted. Reconnect and retry.'));
+            else reject(new SetupProblem('The download was interrupted. Reconnect and retry.'));
           }
         }
         installing.addEventListener('statechange', onChange);
@@ -59,7 +63,7 @@ export async function prepareOffline() {
     await navigator.serviceWorker.ready;
     publish({ offlineReady: true, error: null });
   } catch (error) {
-    publish({ offlineReady: false, error: error.message || 'Offline setup failed.' });
+    publish({ offlineReady: false, error: error instanceof SetupProblem ? error.message : 'Offline setup could not finish in this browser.' });
   } finally {
     registering = false;
   }

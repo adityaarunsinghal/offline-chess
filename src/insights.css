@@ -155,6 +155,8 @@
   margin-inline: auto;
   border: 3px solid var(--ink, #152438);
   overflow: hidden;
+  /* Lets the coordinates below size themselves from the board (cqw units). */
+  container-type: inline-size;
 }
 .pc-replay-square { display: grid; place-items: center; position: relative; }
 .pc-light-square { background: var(--board-light, #e0eaf2); color: #243854; }
@@ -165,10 +167,12 @@
 .pc-rank, .pc-file {
   position: absolute;
   font: 700 clamp(7px, 2.1vw, 11px)/1 var(--mono, monospace);
+  /* A square is 12.5cqw wide. The label stays in its corner, clear of the piece, at any board size. */
+  font-size: clamp(5px, 2.75cqw, 11px);
   pointer-events: none;
 }
-.pc-rank { left: 2px; top: 2px; }
-.pc-file { right: 2px; bottom: 2px; }
+.pc-rank { left: 2px; top: 2px; left: clamp(1px, .4cqw, 2px); top: clamp(1px, .4cqw, 2px); }
+.pc-file { right: 2px; bottom: 2px; right: clamp(1px, .4cqw, 2px); bottom: clamp(1px, .4cqw, 2px); }
 .pc-replay-caption {
   display: flex;
   justify-content: space-between;
@@ -184,7 +188,15 @@
   grid-template-columns: .85fr 1.25fr 1.25fr .85fr;
   gap: 4px;
 }
-.pc-insights .pc-step-control, .pc-insights .pc-pgn-control {
+.pc-review-bar {
+  display: flex;
+  align-items: center;
+  gap: .3rem .6rem;
+  min-width: 0;
+  margin: -.2rem 0 .5rem;
+}
+.pc-review-bar .pc-selected-quality { flex: 1 1 0; min-width: 0; margin: 0; }
+.pc-insights .pc-step-control, .pc-insights .pc-pgn-control, .pc-insights .pc-miss-control {
   min-height: 44px;
   padding: .35rem;
   border: 1px solid var(--line, #c0cbd4);
@@ -199,12 +211,15 @@
   background: var(--cobalt, #2355c6);
   border-color: var(--cobalt, #2355c6);
 }
-.pc-insights .pc-step-control:disabled, .pc-pgn-control:disabled {
+.pc-insights .pc-step-control:disabled, .pc-pgn-control:disabled, .pc-insights .pc-miss-control:disabled {
   background: var(--wash, #e6ecf1);
   color: var(--muted, #485c72);
   border-color: var(--line, #c0cbd4);
   opacity: .58;
 }
+.pc-insights .pc-miss-control { flex: none; padding-inline: .7rem; white-space: nowrap; }
+/* In one column the dialog scrolls and the summary follows the list, so the list keeps
+   about three and a half rows with the board and transport in view above it. */
 .pc-notation {
   margin-top: .85rem;
   max-height: 169px;
@@ -225,6 +240,13 @@
 .pc-move-pair:nth-child(even) { background: var(--wash, #e6ecf1); }
 .pc-move-number { font-size: .79rem; color: var(--muted, #485c72); text-align: center; }
 .pc-insights .pc-move-choice {
+  /* The notation and its rating share a line, and wrap to two only for a long move. */
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: center;
+  gap: 1px .35rem;
+  min-width: 0;
   min-height: 44px;
   border: 0;
   border-radius: 2px;
@@ -232,6 +254,8 @@
   font-size: .88rem;
   font-family: var(--mono, monospace);
   font-weight: 550;
+  /* Tight enough that a rating wrapped under its move leaves the row the same height. */
+  line-height: 1.2;
   color: var(--ink, #152438);
   background: transparent;
   text-align: left;
@@ -239,6 +263,31 @@
 .pc-insights .pc-move-choice[aria-current="step"] {
   background: var(--cobalt, #2355c6);
   color: var(--paper, #fff);
+}
+/* The rating sits beside its own move, in a column for moves of up to four characters. */
+.pc-move-san { min-width: 4ch; }
+/* Each rating differs in its word and its outline as well as its color. The fixed width
+   keeps a row the same shape while "···" turns into a rating. */
+.pc-move-rating {
+  flex: none;
+  min-width: 4.2em;
+  padding: .1rem .2rem;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  font: 700 .69rem/1.25 'DM Sans', system-ui, sans-serif;
+  text-align: center;
+  color: var(--muted, #485c72);
+}
+.pc-move-rating[data-rating="best"] { color: var(--cobalt-dark, #173e97); border-color: currentColor; }
+.pc-move-rating[data-rating="good"] { color: var(--cobalt-dark, #173e97); }
+.pc-move-rating[data-rating="miss"] { color: #fff; background: #9d321f; border-color: #9d321f; }
+.pc-move-rating[data-rating="pending"] { border-style: dashed; border-color: currentColor; }
+.pc-move-choice[aria-current="step"] .pc-move-rating { color: #fff; }
+.pc-move-choice[aria-current="step"] .pc-move-rating[data-rating="miss"] { color: #9d321f; background: #fff; border-color: #fff; }
+@media (max-width: 359px) {
+  /* Too narrow for a move and its rating side by side. Stack every one, not only the long moves. */
+  .pc-insights .pc-move-choice { flex-direction: column; flex-wrap: nowrap; align-items: flex-start; justify-content: center; }
+  .pc-move-rating { min-width: 0; }
 }
 .pc-move-choice:focus-visible { outline-offset: -2px; }
 .pc-replay-controls + .pc-insights-note { margin-top: .7rem; }
@@ -265,9 +314,26 @@
   .pc-replay-board { grid-area: board; width: min(100%, max(160px, calc(100dvh - 138px))); }
   .pc-replay-caption { grid-area: caption; margin: 0; }
   .pc-replay-controls { grid-area: controls; }
+  .pc-review-bar { grid-area: selected; margin: 0; }
   .pc-notation, .pc-replay-controls + .pc-insights-note { grid-area: notation; margin: 0; }
   .pc-replay-footer { grid-area: footer; margin: 0; }
 }
 @media (min-width: 530px) and (max-height: 535px) {
   .pc-notation { max-height: clamp(50px, calc(100dvh - 252px), 132px); }
+}
+@media (min-width: 700px) and (min-height: 536px) {
+  /* With room to spare, the score sheet runs down the right column beside the board and
+     the summary. The higher specificity replaces the stacked areas set in quality.css. */
+  .pc-insights.pc-replay:has(.pc-replay-quality) {
+    grid-template-areas: "intro intro" "board caption" "board selected" "board controls" "board notation" "quality notation" "quality footer";
+    grid-template-rows: auto auto auto auto minmax(0, 1fr) auto auto;
+  }
+  /* Size containment lets the list take the height of its grid area, not of its rows.
+     The cap keeps its last row inside the dialog before the dialog itself has to scroll. */
+  .pc-notation {
+    contain: size;
+    align-self: stretch;
+    min-height: 169px;
+    max-height: max(169px, calc(min(91dvh, 830px) - 270px));
+  }
 }

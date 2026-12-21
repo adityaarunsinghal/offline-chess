@@ -34,6 +34,8 @@ Tap **Undo** below the board to return to the position before your last move. It
 
 Tap the gear in the top right to open **Settings**. **Bot move delay** sets the minimum reply time, with options from no added delay to five seconds. The engine thinks during the wait. **Move animation speed** controls how pieces slide on the board and in replay. Choose Off, Fast, Normal, Slow or System default. System default follows your device’s reduced-motion preference. Both choices are saved on the device. [Design references](docs/DESIGN.md)
 
+When a game ends, a short sequence plays on the final position and a result card opens with your rating change, the number of moves, the time the game took and your record against that opponent. Tap the board to skip the sequence. It follows the animation speed setting, so Off opens the card at once. From the card you can start a new game or review the one you just played.
+
 The practice rating starts at 1200. It updates after a completed game based on the result and the bot's nominal strength. The first ten games are placement games. Wins score 1, draws ½ and losses 0. The rating provides a trend for this set of opponents. It has no calibration to a FIDE, Chess.com or Lichess rating.
 
 You can review finished games a move at a time, see your win/draw/loss record by opponent and color, and follow rating and activity across weeks. A JSON backup includes both your archive and your live game. Each archived game can also be exported in standard PGN notation.

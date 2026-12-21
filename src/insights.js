@@ -31,16 +31,32 @@ function countLabel(count, singular, plural = singular + 's') {
   return count + ' ' + (count === 1 ? singular : plural);
 }
 
+// A focused control that becomes disabled drops keyboard focus to the page, and key presses
+// stop reaching the view. Pass focus to the nearest control that stays enabled first.
+export function setDisabledStates(controls, disabled, fallback) {
+  controls.forEach((control, index) => { if (!disabled[index]) control.disabled = false; });
+  controls.forEach((control, index) => {
+    if (!disabled[index] || control.disabled) return;
+    if (document.activeElement === control) {
+      const staying = controls.map((_, position) => position).filter(position => !disabled[position]);
+      staying.sort((a, b) => Math.abs(a - index) - Math.abs(b - index));
+      (controls[staying[0]] ?? fallback)?.focus({ preventScroll: true });
+    }
+    control.disabled = true;
+  });
+}
+
 const percent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 });
 
 function gamesInPeriod(games, days, now) {
   if (days === null) return games;
-  const start = new Date(now);
-  start.setHours(0, 0, 0, 0);
-  const end = new Date(start);
-  end.setDate(end.getDate() + 1);
-  start.setDate(start.getDate() - days + 1);
-  return games.filter(game => game.endedAt >= start.getTime() && game.endedAt < end.getTime());
+  // Build each bound from calendar parts. Shifting a midnight Date keeps its clock time,
+  // which is 01:00 on a day whose midnight a daylight-saving change skips.
+  const today = new Date(now);
+  const year = today.getFullYear(), month = today.getMonth(), day = today.getDate();
+  const start = new Date(year, month, day - days + 1).getTime();
+  const end = new Date(year, month, day + 1).getTime();
+  return games.filter(game => game.endedAt >= start && game.endedAt < end);
 }
 
 function repeatedOpenings(games) {
@@ -257,6 +273,13 @@ function classicPiece(color, type) {
   return import.meta.env.BASE_URL + 'pieces/classic/' + color + type + '.svg';
 }
 
+// The score sheet shows the short label. Assistive technology hears the longer description.
+const ratingLabels = { best: 'Best', good: 'Good', miss: 'Miss', forced: 'Forced', pending: '···' };
+const ratingDescriptions = {
+  best: 'Best move', good: 'Good move', miss: 'Miss', forced: 'Forced move', pending: 'Not analyzed yet',
+};
+let replayCount = 0;
+
 export function renderReplay(container, record, pieceUrl = classicPiece, quality) {
   const finalPosition = replayGame(record);
   const moves = finalPosition.history({ verbose: true });
@@ -284,6 +307,9 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
   notation.setAttribute('role', 'group');
   notation.setAttribute('aria-label', 'Move list');
   const moveButtons = [];
+  // Each of the player's moves carries a rating mark that fills in as analysis arrives.
+  const ratedMoves = [];
+  const ratingIds = 'pc-replay-' + (++replayCount) + '-rating-';
   let pair;
   moves.forEach((move, index) => {
     if (index % 2 === 0) {
@@ -291,11 +317,35 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
       pair.append(element('span', 'pc-move-number', String(index / 2 + 1) + '.'));
       notation.append(pair);
     }
-    const step = button('pc-move-choice', move.san, () => seek(index + 1));
+    const rated = Boolean(quality) && move.color === record.playerColor;
+    const step = button('pc-move-choice', rated ? undefined : move.san, () => seek(index + 1));
     step.setAttribute('aria-label', turnLabel(move.color) + ', move ' + Math.floor(index / 2 + 1) + ', ' + move.san);
+    if (rated) {
+      const mark = element('span', 'pc-move-rating');
+      step.append(element('span', 'pc-move-san', move.san), mark);
+      ratedMoves.push({ index, step, mark });
+    }
     moveButtons.push(step);
     pair.append(step);
   });
+  let missPlies = [];
+  const nextMiss = button('pc-miss-control', 'Next miss', () => {
+    // After the last miss, start again from the first one.
+    if (missPlies.length) seek(missPlies.find(ply => ply > current) ?? missPlies[0]);
+  });
+  function updateRatings() {
+    missPlies = [];
+    for (const { index, step, mark } of ratedMoves) {
+      const category = quality.moveAt(record, index)?.category;
+      const rating = Object.hasOwn(ratingDescriptions, category) ? category : 'pending';
+      if (rating === 'miss') missPlies.push(index + 1);
+      if (mark.dataset.rating === rating) continue;
+      mark.dataset.rating = rating;
+      mark.textContent = ratingLabels[rating];
+      step.setAttribute('aria-describedby', ratingIds + rating);
+    }
+    setDisabledStates([nextMiss], [!missPlies.length], board);
+  }
   function seek(ply) {
     if (ply < 0 || ply > moves.length) return;
     const previous = current;
@@ -311,8 +361,8 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
     const turn = ply === moves.length ? 'Final position' : turnLabel(position.turn()) + ' to move';
     positionLabel.replaceChildren(element('strong', null, title), element('span', null, turn));
     if (selectedQuality) renderSelectedMoveQuality(selectedQuality, quality, record, move, ply - 1);
-    start.disabled = prev.disabled = ply === 0;
-    next.disabled = end.disabled = ply === moves.length;
+    const atStart = ply === 0, atEnd = ply === moves.length;
+    setDisabledStates([start, prev, next, end], [atStart, atStart, atEnd, atEnd], board);
     const step = moveButtons[ply - 1];
     if (step) {
       step.setAttribute('aria-current', 'step');
@@ -339,7 +389,12 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
   const footer = element('div', 'pc-replay-footer');
   footer.append(download, downloadStatus);
   root.append(intro, board, positionLabel);
-  if (selectedQuality) root.append(selectedQuality);
+  if (ratedMoves.length) {
+    // The selected move's rating shares one row with the jump to the next miss.
+    const reviewBar = element('div', 'pc-review-bar');
+    reviewBar.append(selectedQuality, nextMiss);
+    root.append(reviewBar);
+  } else if (selectedQuality) root.append(selectedQuality);
   root.append(controls);
   if (moves.length) root.append(notation);
   else root.append(element('p', 'pc-insights-note', 'This game ended before the first move.'));
@@ -350,10 +405,25 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
     updateSummary = renderQualitySummary(summary, quality, record);
   }
   root.append(footer);
+  if (ratedMoves.length) {
+    // One hidden description per rating, referenced by every move button that has it.
+    const descriptions = element('div');
+    descriptions.hidden = true;
+    for (const [rating, text] of Object.entries(ratingDescriptions)) {
+      const description = element('span', null, text);
+      description.id = ratingIds + rating;
+      descriptions.append(description);
+    }
+    root.append(descriptions);
+    updateRatings();
+  }
   container.replaceChildren(root);
   seek(0);
+  // Results arrive one move at a time. Refresh the marks and tallies in place, so the
+  // replay position, scroll offsets and focus stay where the player left them.
   if (quality) return () => {
     updateSummary();
     renderSelectedMoveQuality(selectedQuality, quality, record, moves[current - 1], current - 1);
+    updateRatings();
   };
 }

@@ -1,5 +1,6 @@
-// Increment when search, draw handling, tie handling, or the one-pawn threshold changes.
-export const QUALITY_VERSION = 'garbo-review-1-depth3-tactical1-pawn100'
+// Change when search, draw handling, tie handling, or the winning-chance threshold changes.
+// Saved results carry this name, so results from an earlier method are reviewed again.
+export const QUALITY_VERSION = 'garbo-review-2-depth3-quiescence-win10'
 
 // Vite ships this self-contained rules module as an offline asset. Its URL also
 // works in development. The classic review worker can import it alongside GarboChess.
@@ -20,7 +21,8 @@ export function createQualityEngine() {
   }
 
   // One archive iterator owns the worker and awaits each choice in sequence.
-  // History contains the prior chess.js FENs, excluding the current position.
+  // History contains the prior chess.js FENs, excluding the current position. Each is written
+  // with its en-passant square even when no capture is legal, which is how chess.js counts repeats.
   function evaluateChoice(position, playedUci, signal) {
     if (signal?.aborted) return Promise.reject(new DOMException('Move review stopped.', 'AbortError'))
     if (active) return Promise.reject(new Error('A move review is already running.'))

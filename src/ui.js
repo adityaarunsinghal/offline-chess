@@ -1,7 +1,7 @@
 import { Chess } from 'chess.js';
 import { getBotMove, cancelBotMove } from './engine.js';
 import { LEVELS, getLevel } from './levels.js';
-import { openGameStore, getStats, lastPlayerMoveIndex, replayGame, prepareBackup } from './model.js';
+import { openGameStore, getStats, lastPlayerMoveIndex, replayGame, prepareBackup, MAX_BACKUP_BYTES } from './model.js';
 import { watchInstallation, promptInstall, prepareOffline } from './install.js';
 import { botMoveDelay, moveAnimation, readPreference, savePreference } from './play-settings.js';
 import { renderActivity, renderReplay } from './insights.js';
@@ -10,11 +10,13 @@ import { renderQualitySummary } from './quality-view.js';
 import { renderTrends } from './trends.js';
 import { animateMove, stopBoardMotion } from './motion.js';
 import { createGameEnd } from './game-end.js';
+import { aboutDocuments, renderAbout, renderAboutDocument } from './about.js';
 import './style.css';
 import './insights.css';
 import './quality.css';
 import './trends.css';
 import './game-end.css';
+import './about.css';
 
 const el = id => document.getElementById(id);
 const board = el('board');
@@ -52,6 +54,8 @@ try { if (localStorage.getItem('pocket-chess-piece-style') === 'wood') pieceStyl
 const woodUrl = (color, type) => import.meta.env.BASE_URL + 'pieces/' + color + type + '.webp';
 const pieceUrl = (color, type) => pieceStyle === 'wood' ? woodUrl(color, type) : import.meta.env.BASE_URL + 'pieces/classic/' + color + type + '.svg';
 const wordCount = (value, noun) => value + ' ' + noun + (value === 1 ? '' : 's');
+// One spelling for a rating change everywhere it is shown, with a real minus sign.
+const signedChange = change => change > 0 ? '+' + change : change < 0 ? '−' + -change : '±0';
 const dateLabel = timestamp => new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' }).format(timestamp);
 const squares = new Map();
 let store;
@@ -118,8 +122,17 @@ function openDialog(title, kind, html = '', wide = false) {
   dialogBody.innerHTML = html;
   dialog.scrollTop = 0;
   if (!dialog.open) dialog.showModal();
-  else el('close-dialog').focus({ preventScroll: true });
+  focusDialog();
   syncQualityRoute();
+}
+
+// Start on the dialog's own content: the control marked autofocus, or its first choice.
+// Enter then acts on that choice. The close control comes last, for a dialog with nothing else.
+function focusDialog() {
+  const start = dialogBody.querySelector('[autofocus]:not(:disabled)')
+    ?? dialogBody.querySelector('button:not(:disabled), select:not(:disabled), input:not(:disabled), a[href]')
+    ?? el('close-dialog');
+  start.focus({ preventScroll: true });
 }
 
 function dialogError(message) {
@@ -156,8 +169,20 @@ function waitForBotDelay(ms, signal) {
 
 function route() { return location.hash === '#stats' ? 'stats' : 'board'; }
 
+// Board and Stats are two views of one place. Switching replaces the history entry, so a
+// single Back leaves the app however many times the tabs were used.
+function showRoute(name) {
+  if (location.hash !== '#' + name) location.replace('#' + name);
+  else window.scrollTo(0, 0);
+}
+
+// The stored side reaches image addresses and class names, so only 'w' or 'b' leaves here.
+function playerSide() {
+  return game?.playerColor === 'b' ? 'b' : 'w';
+}
+
 function orientation() {
-  const color = game?.playerColor ?? 'w';
+  const color = playerSide();
   return flipped ? otherColor(color) : color;
 }
 
@@ -228,12 +253,16 @@ function drawBoard() {
 }
 
 function renderSeat(id, color, rating) {
-  const you = color === (game?.playerColor ?? 'w');
+  const you = color === playerSide();
   const title = you ? 'You' : (game?.level.name ?? 'Opponent');
-  const sub = you ? 'Rating ' + rating : game ? 'Bot · ~' + game.level.rating : '';
-  el(id).innerHTML = `<span class="token"><img alt="" src="${pieceUrl(color, you ? 'k' : 'n')}"></span>
+  // A stored record is data, not markup: the rating is shown only as a number.
+  const sub = you ? 'Rating ' + Number(rating) : game ? 'Bot · ~' + Number(game.level.rating) : '';
+  const seat = el(id);
+  // The strip itself is white or ink, and names its side beside the player.
+  seat.dataset.side = color;
+  seat.innerHTML = `<span class="token"><img alt="" src="${pieceUrl(color, you ? 'k' : 'n')}"></span>
     <span class="identity"><strong>${escapeHtml(title)}</strong><span class="seat-sub">${sub}</span></span>
-    <span class="side-name"><span aria-hidden="true" class="stone ${color === 'b' ? 'black' : ''}"></span>${colorName(color)}</span>`;
+    <span class="side-name">${colorName(color)}</span>`;
 }
 
 function renderSeats() {
@@ -242,45 +271,63 @@ function renderSeats() {
   renderSeat('bottom-seat', orientation(), rating);
 }
 
+// The move number and the side to move. A phone stacks the two parts beside the title.
+function renderKicker(parts) {
+  const kicker = el('move-number');
+  if (kicker.textContent === parts.join(' · ')) return;
+  kicker.replaceChildren(...parts.flatMap((part, index) => {
+    const label = document.createElement('span');
+    label.textContent = part;
+    if (!index) return [label];
+    const separator = document.createElement('span');
+    separator.className = 'kicker-separator';
+    separator.textContent = ' · ';
+    return [separator, label];
+  }));
+}
+
 function renderStatus() {
   if (!store) return;
-  const active = store.state.active;
   const turn = position.turn();
-  const moveNo = Math.floor((game?.moves.length ?? 0) / 2) + 1;
-  el('move-number').textContent = active ? 'Move ' + moveNo + ' · ' + colorName(turn) : 'Final position';
-  let title, guidance;
+  let kicker = [];
+  let title, guidance, spoken;
   if (!game) {
     title = 'Start a game';
     guidance = 'Choose an opponent and a side to play.';
-    el('move-number').textContent = '';
   } else if (game.result) {
+    kicker = ['Final position'];
     title = ({ win:'You won', loss:'You lost', draw:'Draw' })[game.result];
     const row = getStats(store.state).ratingHistory.at(-1);
-    const delta = row.change >= 0 ? '+' + row.change : '−' + Math.abs(row.change);
-    guidance = `${reasons[game.reason]}. Your rating is ${row.rating} (${delta}).`;
-  } else if (turn !== game.playerColor) {
-    title = botError ? 'Move interrupted' : 'Opponent to move';
-    guidance = botError || game.level.name + (position.isCheck() ? ' is finding a reply to check.' : ' is choosing a move.');
+    guidance = `${reasons[game.reason]}. Your rating is ${row.rating} (${signedChange(row.change)}).`;
   } else {
-    title = position.isCheck() ? 'You’re in check' : 'Your move';
-    if (selected) guidance = destinations.length
-      ? 'Choose a highlighted square for your ' + pieceNames[position.get(selected).type] + '.'
-      : 'This piece has no legal moves. Choose another.';
-    else if (position.isCheck()) guidance = 'Move the king, block the check, or capture the attacker.';
-    else if (game.moves.length === 0) guidance = 'Tap a piece, then tap a highlighted square.';
-    else {
-      const san = position.history().at(-1);
-      guidance = game.level.name + ' played ' + san + '.';
+    kicker = ['Move ' + (Math.floor(game.moves.length / 2) + 1), colorName(turn)];
+    if (turn !== game.playerColor) {
+      title = botError ? 'Move interrupted' : 'Opponent to move';
+      guidance = botError || game.level.name + (position.isCheck() ? ' is finding a reply to check.' : ' is choosing a move.');
+      if (botError) spoken = title + '. ' + botError;
+    } else {
+      title = position.isCheck() ? 'You’re in check' : 'Your move';
+      const reply = game.moves.length ? game.level.name + ' played ' + position.history().at(-1) + '.' : '';
+      if (selected) guidance = destinations.length
+        ? 'Choose a highlighted square for your ' + pieceNames[position.get(selected).type] + '.'
+        : 'This piece has no legal moves. Choose another.';
+      else if (position.isCheck()) guidance = 'Move the king, block the check, or capture the attacker.';
+      else guidance = reply || 'Tap a piece, then tap a highlighted square.';
+      // Say the reply and whose turn it is together, once, whatever the guidance line shows.
+      if (reply) spoken = reply + ' ' + title + '.';
     }
   }
+  renderKicker(kicker);
   if (el('match-title').textContent !== title) el('match-title').textContent = title;
   el('match-guidance').textContent = guidance;
   el('retry-bot').hidden = !botError;
+  const announcer = el('match-announcer');
+  if (announcer.textContent !== (spoken ?? title)) announcer.textContent = spoken ?? title;
 }
 
 function renderMoves() {
   const history = position.history();
-  el('ply-count').textContent = history.length ? wordCount(history.length, 'ply').replace(/plys$/, 'plies') : '';
+  el('move-count').textContent = history.length ? wordCount(Math.ceil(history.length / 2), 'move') : '';
   const head = '<div class="move-head"><span>#</span><span>White</span><span>Black</span></div>';
   if (!history.length) {
     el('moves').innerHTML = head + '<p class="empty-moves">Moves appear here as you play.</p>';
@@ -363,7 +410,8 @@ async function considerBot() {
     gameEnd.show(active.id);
   } catch (error) {
     if (token.signal.aborted || error.name === 'AbortError' || store.state.revision !== revision) return;
-    botError = 'Your position is saved. Try the opponent’s move again.';
+    // Short enough to sit beside the retry button on a narrow phone.
+    botError = error.name === 'EngineUnavailableError' ? 'The chess engine did not respond.' : 'Your position is saved.';
     renderStatus();
   } finally {
     token.abort();
@@ -424,7 +472,7 @@ function chooseSquare(square) {
       const from = selected;
       openDialog('Promote your pawn', 'promote',
         '<p class="dialog-copy">Choose a piece for ' + square + '.</p><div class="promotions">' +
-        ['q','r','b','n'].map(type => `<button data-promote="${type}"><img alt="" src="${pieceUrl(game.playerColor,type)}">${pieceNames[type][0].toUpperCase() + pieceNames[type].slice(1)}</button>`).join('') + '</div>');
+        ['q','r','b','n'].map(type => `<button data-promote="${type}"><img alt="" src="${pieceUrl(playerSide(), type)}">${pieceNames[type][0].toUpperCase() + pieceNames[type].slice(1)}</button>`).join('') + '</div>');
       for (const button of dialogBody.querySelectorAll('[data-promote]')) button.onclick = () => {
         void movePiece({ from, to: square, promotion: button.dataset.promote }, revision);
       };
@@ -470,10 +518,14 @@ function confirmation(title, copy, actionLabel, action, danger = false) {
   };
 }
 
+// A question about a game that has since ended or been replaced has nothing left to act on.
+function closeStaleDialog(message) {
+  dialog.close();
+  showNotice(message);
+}
+
 function newGameDialog() {
   if (!store) return;
-  const revision = store.state.revision;
-  const active = store.state.active;
   const chosen = getLevel(game?.level.id ?? LEVELS[0].id);
   const options = LEVELS.map(level => `<option value="${level.id}" ${level.id === chosen.id ? 'selected' : ''}>${level.name} · ~${level.rating}</option>`).join('');
   const color = game?.playerColor || 'w';
@@ -489,12 +541,21 @@ function newGameDialog() {
     const level = getLevel(el('level').value);
     const side = new FormData(event.currentTarget).get('side');
     const playerColor = side === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : side;
+    // Read the board when a button is pressed, not when the dialog opened: a reply that was
+    // still being saved, or a move in another tab, has changed the position since then.
+    const replaced = store.state.active;
     async function start() {
+      const { active, revision } = store.state;
+      // Only the game this dialog asked about may be discarded.
+      if (active && active.id !== replaced?.id) {
+        closeStaleDialog('The game on the board changed. Check it before starting a new one.');
+        return;
+      }
       await store.startGame({ playerColor, level }, revision, { replaceExisting: Boolean(active) });
-      if (route() !== 'board') location.hash = 'board';
+      if (route() !== 'board') showRoute('board');
     }
-    if (active && active.moves.length) {
-      confirmation('Replace this game?', 'Starting a new game discards the position against ' + active.level.name + '. This unfinished game will have no result or rating change.', 'Replace game', start);
+    if (replaced?.moves.length) {
+      confirmation('Replace this game?', 'Starting a new game discards the position against ' + replaced.level.name + '. This unfinished game will have no result or rating change.', 'Replace game', start);
     } else {
       const submit = event.currentTarget.querySelector('[type=submit]');
       submit.disabled = true;
@@ -527,16 +588,22 @@ function gameOptions() {
     dialog.close();
   };
   if (active) {
-    const revision = store.state.revision;
     el('resign').onclick = () => confirmation('Resign this game?', 'Your game against ' + active.level.name + ' will count as a loss and update your practice rating.', 'Resign game', async () => {
-      await store.resign(active.id, active.moves.length, revision);
+      // Resign the game as it stands now. A reply saved after this dialog opened is part of it.
+      const current = store.state.active;
+      if (current?.id !== active.id) {
+        closeStaleDialog('That game is no longer in progress.');
+        return;
+      }
+      await store.resign(current.id, current.moves.length);
       dialog.close();
-      gameEnd.show(active.id);
+      gameEnd.show(current.id);
     }, true);
   }
 }
 
-function openSettings() {
+// `returnTo` names the About text the player has just come back from.
+function openSettings(returnTo) {
   const settings = [botMoveDelay, moveAnimation];
   const fields = settings.map(setting => {
     const options = setting.options.map(([value, label]) => `<option value="${value}">${label}</option>`).join('');
@@ -552,6 +619,15 @@ function openSettings() {
     };
   }
   installControls();
+  dialogBody.append(renderAbout(openAboutDocument));
+  if (returnTo) dialogBody.querySelector('[data-about="' + returnTo + '"]')?.focus();
+}
+
+// The license and privacy policy open in place, so they can be read without a browser.
+function openAboutDocument(key) {
+  openDialog(aboutDocuments[key].title, 'about-text', '', true);
+  void renderAboutDocument(dialogBody, key, () => openSettings(key));
+  focusDialog();
 }
 
 function installControls() {
@@ -559,7 +635,7 @@ function installControls() {
   const slot = el('install-controls');
   if (!slot) return;
   const status = offlineReady ? 'Ready offline' : error ? 'Offline setup interrupted' : 'Preparing offline…';
-  const guidance = error || (!standalone && !canInstall ? 'In Android Chrome, open the browser menu and choose Install app or Add to Home screen.' : standalone ? 'Offline Chess is installed on this device.' : 'Install Offline Chess for quick access from your home screen.');
+  const guidance = error || (!standalone && !canInstall ? 'To install Offline Chess, look in your browser’s menu for Install app or Add to Home screen. Not every browser offers it.' : standalone ? 'Offline Chess is installed on this device.' : 'Install Offline Chess for quick access from your home screen.');
   slot.innerHTML = `<h3>${status}</h3><p class="field-note">${escapeHtml(guidance)}</p><div class="backup-actions">
     ${error ? '<button id="retry-offline" class="button">Retry offline setup</button>' : ''}
     ${!standalone && canInstall ? '<button id="install-app" class="button primary">Install app</button>' : ''}</div>`;
@@ -601,8 +677,7 @@ function renderStats() {
   const newest = stats.total - 1 - archivePage * 10;
   for (let i = newest; i >= 0 && i > newest - 10; i--) {
     const record = state.games[i];
-    const change = stats.ratingHistory[i].change;
-    const delta = change > 0 ? '+' + change : String(change);
+    const delta = signedChange(stats.ratingHistory[i].change);
     historyRows.push(`<div class="game-row"><div><strong>${resultNames[record.result]} vs ${escapeHtml(record.level.name)}</strong><small>${escapeHtml(dateLabel(record.endedAt))} · ${colorName(record.playerColor)} · ${reasons[record.reason]}<br>Rating ${stats.ratingHistory[i].rating} (${delta})</small></div><button class="button small" data-review="${i}">Review</button></div>`);
   }
   const pager = pageCount > 1 ? `<div class="archive-pager"><button class="button small" id="prev-history" ${archivePage ? '' : 'disabled'}>Newer</button><span>${archivePage + 1} / ${pageCount}</span><button class="button small" id="next-history" ${archivePage + 1 < pageCount ? '' : 'disabled'}>Older</button></div>` : '';
@@ -614,26 +689,43 @@ function renderStats() {
     <section class="stats-card"><h2>By opponent</h2><table class="stat-rows"><thead><tr><th>Opponent</th><th class="num">Wins</th><th class="num">Draws</th><th class="num">Losses</th></tr></thead><tbody>${rows}</tbody></table></section>
     <section class="stats-card"><h2>By color</h2><table class="stat-rows"><thead><tr><th>Your color</th><th class="num">Wins</th><th class="num">Draws</th><th class="num">Losses</th></tr></thead><tbody>${colorRows}</tbody></table></section></div>
     <div><section class="stats-card"><div class="section-head"><h2>Game history</h2><span>${wordCount(stats.total,'game')}</span></div>${historyRows.join('') || '<p class="stat-note">Finish a game to review its moves and result.</p>'}${pager}</section>
-    <section class="stats-card"><h2>Device backup</h2><p class="field-note">Save your current position and game history in a JSON file.</p><div class="backup-actions"><button class="button small" id="export-backup">${icon('export')} Export backup</button><button class="button small" id="import-backup">${icon('import')} Import backup</button></div></section></div></div>`;
-  el('activity').onclick = () => { openDialog('Activity', 'activity', '', true); activityRevision = store.state.archiveRevision; updateActivity = renderActivity(dialogBody, store.state); };
+    <section class="stats-card"><h2>Device backup</h2><p class="field-note">Save your current position and game history in a file you can keep or move to another device.</p><div class="backup-actions"><button class="button small" id="export-backup">${icon('export')} Export backup</button><button class="button small" id="import-backup">${icon('import')} Import backup</button></div></section></div></div>`;
+  el('activity').onclick = () => {
+    openDialog('Activity', 'activity', '', true);
+    activityRevision = store.state.archiveRevision;
+    updateActivity = renderActivity(dialogBody, store.state);
+    focusDialog();
+  };
   el('open-trends').onclick = () => {
     openDialog('Trends', 'trends', '', true);
     updateTrends = renderTrends(dialogBody, store.state, quality);
+    focusDialog();
   };
   updateStatsQuality = renderQualitySummary(el('stats-quality'), quality);
   for (const button of el('stats').querySelectorAll('[data-review]')) {
     button.onclick = () => reviewGame(state.games[Number(button.dataset.review)]);
   }
-  if (el('prev-history')) el('prev-history').onclick = () => { archivePage--; renderStats(); };
-  if (el('next-history')) el('next-history').onclick = () => { archivePage++; renderStats(); };
+  if (el('prev-history')) el('prev-history').onclick = () => turnHistoryPage(-1);
+  if (el('next-history')) el('next-history').onclick = () => turnHistoryPage(1);
   el('export-backup').onclick = exportBackup;
   el('import-backup').onclick = () => el('backup-file').click();
+}
+
+function turnHistoryPage(step) {
+  archivePage += step;
+  renderStats();
+  // The pager was rebuilt. Keep the keyboard on the control just used, or on the other
+  // one when that direction has run out.
+  const used = el(step > 0 ? 'next-history' : 'prev-history');
+  const other = el(step > 0 ? 'prev-history' : 'next-history');
+  (used && !used.disabled ? used : other)?.focus();
 }
 
 function reviewGame(record) {
   quality.prioritize(record);
   openDialog('Game review', 'replay', '', true);
   updateReplayQuality = renderReplay(dialogBody, record, pieceUrl, quality);
+  focusDialog();
 }
 
 // Game review and its move analysis live on Stats. Open the finished game there.
@@ -645,12 +737,12 @@ function reviewFromBoard({ id }) {
   if (route() === 'stats') open();
   else {
     window.addEventListener('hashchange', open, { once: true });
-    location.hash = 'stats';
+    showRoute('stats');
   }
 }
 
 const gameEnd = createGameEnd({
-  board, dialog, dialogBody, heading: el('match-title'), openDialog,
+  board, dialog, dialogBody, announcer: el('match-announcer'), openDialog,
   getState: () => store.state,
   canShow: () => route() === 'board' && !dialog.open,
   onNewGame: newGameDialog,
@@ -686,6 +778,10 @@ el('backup-file').onchange = async event => {
   const revision = store.state.revision;
   openDialog('Check backup', 'validate', '<p class="dialog-copy" role="status" id="import-progress">Checking the file…</p>');
   try {
+    // A file this large is refused before any of it is read into memory.
+    if (file.size > MAX_BACKUP_BYTES) {
+      throw new Error('Could not import this backup. The file is larger than ' + MAX_BACKUP_BYTES / 2 ** 20 + ' MB.');
+    }
     const backup = await prepareBackup(await file.text(), (checked,total) => {
       if (ticket === importRequest && el('import-progress')) el('import-progress').textContent = 'Checked ' + checked + ' of ' + wordCount(total,'game') + '.';
     });
@@ -698,9 +794,19 @@ el('backup-file').onchange = async event => {
       showNotice('Backup imported.');
     });
   } catch (error) {
-    if (ticket === importRequest && dialog.open) { el('import-progress').textContent = ''; dialogError(error.message); }
+    if (ticket === importRequest && dialog.open) showImportProblem(error.message);
   }
 };
+
+function showImportProblem(message) {
+  dialogBody.innerHTML = `<p id="import-problem" class="dialog-copy" role="alert"></p>
+    <div class="dialog-actions"><button id="close-import" class="button" type="button">Close</button><button id="choose-another" class="button primary" type="button" autofocus>Choose another file</button></div>`;
+  // The reason is the model's own sentence, shown as text.
+  el('import-problem').textContent = message;
+  el('close-import').onclick = () => dialog.close();
+  el('choose-another').onclick = () => el('backup-file').click();
+  focusDialog();
+}
 
 function render() {
   if (!store) return;
@@ -727,6 +833,13 @@ function render() {
   void considerBot();
 }
 
+for (const link of document.querySelectorAll('a[href^="#"]')) {
+  link.addEventListener('click', event => {
+    if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    showRoute(link.hash.slice(1));
+  });
+}
 el('app-menu').innerHTML = icon('gear');
 el('close-dialog').innerHTML = icon('close');
 el('new-game').innerHTML = icon('plus') + ' New game';
@@ -735,7 +848,7 @@ el('undo-turn').onclick = undoTurn;
 el('game-options').innerHTML = icon('settings') + ' Game options';
 el('new-game').onclick = newGameDialog;
 el('game-options').onclick = gameOptions;
-el('app-menu').onclick = openSettings;
+el('app-menu').onclick = () => openSettings();
 el('close-dialog').onclick = () => dialog.close();
 dialog.addEventListener('close', () => {
   // Browsers dispatch close on the next frame. A second picker may already be open.

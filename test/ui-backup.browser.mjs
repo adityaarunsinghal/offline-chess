@@ -23,7 +23,7 @@ test('a valid backup can immediately follow a corrupt file and round-trip throug
   await page.locator('#backup-file').setInputFiles({
     name: 'broken.json', mimeType: 'application/json', buffer: Buffer.from('{'),
   });
-  await page.getByRole('alert').filter({ hasText: 'not valid JSON' }).waitFor();
+  await page.getByRole('alert').filter({ hasText: /^Could not import/ }).waitFor();
 
   const level = { id: 'casual', name: 'Casual', rating: 850 };
   const backup = {

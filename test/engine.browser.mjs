@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { chromium } from '@playwright/test'
 import { preview } from 'vite'
+import { recordedHalfMoves, waitForHalfMoves } from './support.mjs'
 
 test('the offline-ready web app starts a real chess worker after the server is gone', async t => {
   const server = await preview({
@@ -46,4 +47,67 @@ test('the offline-ready web app starts a real chess worker after the server is g
     })
   }))
   assert.equal(best, 'f7f8r')
+})
+
+test('an engine that cannot load or crashes leaves the game as it is and offers a retry that works', async t => {
+  const server = await preview({ logLevel: 'error', preview: { host: '127.0.0.1', port: 0 } })
+  t.after(() => server.close())
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  // Service workers are off so the engine file can be withheld after the page has loaded.
+  const context = await browser.newContext({ viewport: { width: 360, height: 800 }, serviceWorkers: 'block' })
+  const page = await context.newPage()
+  await page.goto(server.resolvedUrls.local[0])
+  const square = name => page.locator('#board [data-square="' + name + '"]')
+  await square('e2').waitFor()
+  const retry = page.getByRole('button', { name: 'Retry opponent move' })
+  const savedMoves = () => page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('pocket-chess')
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+    try {
+      return await new Promise((resolve, reject) => {
+        const request = db.transaction('session').objectStore('session').get('current')
+        request.onsuccess = () => resolve(request.result.active.moves)
+        request.onerror = () => reject(request.error)
+      })
+    } finally {
+      db.close()
+    }
+  })
+  async function interrupted(moves) {
+    await page.getByRole('heading', { name: 'Move interrupted' }).waitFor()
+    assert.equal(await page.locator('#match-guidance').textContent(), 'The chess engine did not respond.')
+    assert.equal(await page.locator('#match-announcer').textContent(), 'Move interrupted. The chess engine did not respond.')
+    assert.equal(await retry.isVisible(), true)
+    // No stand-in move is played for the opponent while the engine is missing.
+    await page.waitForTimeout(400)
+    assert.equal(await recordedHalfMoves(page), moves.length)
+    assert.deepEqual(await savedMoves(), moves)
+  }
+
+  // The script fails to load.
+  await page.route('**/engine/search.js', route => route.abort())
+  await square('e2').click()
+  await square('e4').click()
+  await interrupted(['e2e4'])
+  await retry.click()
+  await interrupted(['e2e4'])
+
+  // The script loads and throws before it offers any move.
+  await page.unroute('**/engine/search.js')
+  await page.route('**/engine/search.js', route => route.fulfill({ contentType: 'text/javascript', body: 'throw new Error("engine fault")' }))
+  await retry.click()
+  await interrupted(['e2e4'])
+
+  // With the real engine back, the same control gets the reply.
+  await page.unroute('**/engine/search.js')
+  await retry.click()
+  await waitForHalfMoves(page, 2)
+  await page.getByRole('heading', { name: 'Your move' }).waitFor()
+  assert.equal(await retry.isHidden(), true)
+  const moves = await savedMoves()
+  assert.deepEqual([moves.length, moves[0]], [2, 'e2e4'])
 })

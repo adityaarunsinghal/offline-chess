@@ -30,7 +30,7 @@ function installWorker(t, respond) {
     }
     postMessage(request) {
       requests.push(request)
-      queueMicrotask(() => respond(request, data => this.onmessage({ data })))
+      queueMicrotask(() => respond.call(this, request, data => this.onmessage({ data })))
     }
     terminate() { terminated++ }
   }
@@ -172,8 +172,39 @@ test('a stalled worker releases the latest completed iteration at the deadline',
   assert.equal(observed.terminated, 1)
 })
 
-test('a browser without workers still returns a legal reply', async () => {
-  const board = new Chess()
-  const move = await getBotMove(board, 'club')
-  assert.equal(board.move(move).color, 'w')
+test('a worker that crashes after a legal candidate still plays that candidate', async t => {
+  const observed = installWorker(t, function (_, send) {
+    send({ move: 'g1f3', done: false })
+    this.onerror({ preventDefault() {} })
+  })
+  assert.deepEqual(await getBotMove(new Chess(), 'expert'), { from: 'g1', to: 'f3' })
+  assert.equal(observed.terminated, 1)
+})
+
+test('an engine that never answers is reported, and no weaker move is played for it', async t => {
+  const unavailable = { name: 'EngineUnavailableError' }
+  const chess = new Chess()
+  // No Worker at all: the script cannot start.
+  await assert.rejects(getBotMove(chess, 'club'), unavailable)
+
+  const stages = [
+    // The worker script fails to load, or throws before its first candidate.
+    function () { this.onerror({ preventDefault() {} }) },
+    // It crashes after an answer the rules reject.
+    function (_, send) { send({ move: 'e2e5', done: false }); this.onerror({ preventDefault() {} }) },
+    // Its reply cannot be read.
+    function () { this.onmessageerror() },
+    // It stays silent until the deadline.
+    () => {},
+  ]
+  const observed = installWorker(t, function (request, send) { stages.shift().call(this, request, send) })
+  for (let stage = stages.length; stage > 0; stage--) {
+    await assert.rejects(getBotMove(chess, 'beginner'), unavailable)
+  }
+  assert.equal(observed.terminated, 4)
+  assert.equal(chess.history().length, 0)
+
+  // The next request starts a fresh worker, so a retry can succeed.
+  stages.push((_, send) => send({ move: 'e2e4', done: true }))
+  assert.deepEqual(await getBotMove(chess, 'beginner'), { from: 'e2', to: 'e4' })
 })

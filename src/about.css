@@ -1,0 +1,40 @@
+/* About, at the end of Settings, and the bundled texts it opens. */
+.about { margin-top: 19px; border-top: 1px solid var(--line); padding-top: 15px; }
+.about h3 { font: 700 1.35rem/1.1 var(--display); }
+.about-name { margin-top: 7px; font-size: .95rem; }
+.about-version { color: var(--muted); font-size: .87rem; }
+.about .field-note { margin: 4px 0 0; }
+.about-source {
+  color: var(--ink);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  user-select: all;
+  -webkit-user-select: all;
+}
+.about-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 13px; }
+
+.about-document .field-note { margin: 14px 0 0; }
+.about-document .field-note + .button { margin-top: 10px; }
+.about-text {
+  margin-top: 14px;
+  font-size: .9rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.about-text > :first-child { margin-top: 0; }
+.about-text > :last-child { margin-bottom: 0; }
+.about-text h3 { margin: 20px 0 6px; font: 700 1.4rem/1.15 var(--display); }
+.about-text h4 { margin: 14px 0 4px; font-size: .95rem; }
+.about-text p, .about-text ul { margin: 0 0 10px; }
+.about-text ul { padding-left: 1.2em; }
+.about-text .about-part-note { margin-top: -4px; color: var(--muted); font-size: .84rem; }
+/* License texts keep their own line breaks and wrap again on a narrow screen. */
+.about-text pre {
+  margin: 0 0 14px;
+  font: inherit;
+  font-size: .82rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

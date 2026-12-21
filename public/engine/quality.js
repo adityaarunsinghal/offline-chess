@@ -1,17 +1,19 @@
 // Offline archive reviewer. This classic worker owns its board and never changes the play engine's state.
 importScripts('./garbochess.js')
 
-// Our fixed-depth search uses GarboChess's move generator and evaluation, without its
-// adaptive cutoffs, twofold-repetition shortcut, or large live-play transposition table.
+// Our fixed-depth search uses GarboChess's move generator, evaluation and quiescence search,
+// without its adaptive cutoffs, twofold-repetition shortcut, or large live-play transposition table.
 g_hashSize = 1
 g_hashMask = 0
 ResetGame()
 
 const fullPlies = 3
-const extraTacticalPlies = 1
-const nodesPerCandidate = 2500
+// Counts full-width and quiescence positions together.
+const nodesPerCandidate = 5000
 const nodeBudgetReached = Symbol('node budget reached')
 const mateScore = maxEval
+// A move is a Miss when it gives up at least this many points of winning chance.
+const missWinDrop = 10
 let rules
 let nodes
 
@@ -27,7 +29,7 @@ function repeatedPositions(history, fen) {
     if (seen.has(key)) repeated.add(key)
     seen.add(key)
   }
-  // The search reaches at most four plies. Each descendant can match a given
+  // The full-width search reaches at most three plies. Each descendant can match a given
   // position at most once during these plies, since repetitions need four moves.
   return repeated
 }
@@ -77,33 +79,35 @@ function drawnPosition(halfMoves, ply, repeated, Chess) {
   return false
 }
 
-function search(fullRemaining, tacticalRemaining, ply, alpha, beta, halfMoves, repeated, Chess) {
-  if (++nodes > nodesPerCandidate) throw nodeBudgetReached
+// GarboChess's quiescence search follows captures, and every reply to a check, until the
+// position is quiet. It reports a forced mate inside those lines as one fixed score.
+function quiescence(alpha, beta, ply) {
+  const score = QSearch(alpha, beta, 0)
+  if (score <= minEval + 1) return -mateScore + ply + 2
+  if (score >= maxEval - 1) return mateScore - ply - 1
+  return score
+}
+
+function search(fullRemaining, ply, alpha, beta, halfMoves, repeated, Chess) {
+  if (++nodes + g_qNodeCount > nodesPerCandidate) throw nodeBudgetReached
   const moves = orderedMoves()
   const mateOrStalemate = g_inCheck ? -mateScore + ply : 0
-  const atHorizon = fullRemaining === 0 && tacticalRemaining === 0
-  const tacticalOnly = fullRemaining === 0 && !g_inCheck
+  const atHorizon = fullRemaining === 0
 
   const isDraw = drawnPosition(halfMoves, ply, repeated, Chess)
-  if (atHorizon || isDraw || tacticalOnly) {
+  if (atHorizon || isDraw) {
     if (!hasLegalMove(moves)) return mateOrStalemate
     if (isDraw) return 0
-    if (atHorizon) return Evaluate()
+    return quiescence(alpha, beta, ply)
   }
 
-  let best = tacticalOnly ? Evaluate() : -Infinity
-  if (best >= beta) return best
-  alpha = Math.max(alpha, best)
+  let best = -Infinity
   for (const move of moves) {
-    const capture = g_board[(move >> 8) & 255] !== pieceEmpty || Boolean(move & moveflagEPC)
-    if (tacticalOnly && !capture && !(move & moveflagPromotion)) continue
     const nextClock = changesMaterialOrPawns(move) ? 0 : halfMoves + 1
     if (!legalMove(move)) continue
     let score
     try {
-      const nextFull = Math.max(0, fullRemaining - 1)
-      const nextTactical = fullRemaining ? tacticalRemaining : tacticalRemaining - 1
-      score = -search(nextFull, nextTactical, ply + 1, -beta, -alpha, nextClock, repeated, Chess)
+      score = -search(fullRemaining - 1, ply + 1, -beta, -alpha, nextClock, repeated, Chess)
     } finally {
       UnmakeMove(move)
     }
@@ -114,38 +118,57 @@ function search(fullRemaining, tacticalRemaining, ply, alpha, beta, halfMoves, r
   return best === -Infinity ? mateOrStalemate : best
 }
 
-function classify(best, played, depth, tacticalPlies) {
-  const result = {
-    bestMove: best.uci, bestSan: best.san, lossCp: null,
-    depth, tacticalPlies, reason: 'score',
-  }
-  const bestMate = Math.abs(best.score) >= mateScore - 4
-  const playedMate = Math.abs(played.score) >= mateScore - 4
+function isMateScore(score) {
+  return Math.abs(score) >= maxMateBuffer
+}
+
+// Lichess publishes this conversion from a centipawn evaluation to a winning chance in percent.
+// Its constant was fitted to Stockfish evaluations, so GarboChess scores make it an approximation.
+function winPercent(score) {
+  // Garbo uses 800 internal units per pawn.
+  const centipawns = score * 100 / materialTable[piecePawn]
+  return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * centipawns)) - 1)
+}
+
+function classify(best, played, depth) {
+  const result = { bestMove: best.uci, bestSan: best.san, lossCp: null, depth, reason: 'score' }
+  const bestMate = isMateScore(best.score)
+  const playedMate = isMateScore(played.score)
   if (!bestMate && !playedMate) {
-    // Garbo uses 800 internal units per pawn. Compare before rounding for display.
+    // Compare before rounding for display.
     result.lossCp = (best.score - played.score) * 100 / materialTable[piecePawn]
   }
   if (played.score === best.score) return { ...result, kind: 'best' }
-  if (result.lossCp !== null) return { ...result, kind: result.lossCp <= 100 ? 'good' : 'miss' }
+  if (result.lossCp !== null) {
+    const winDrop = winPercent(best.score) - winPercent(played.score)
+    return { ...result, kind: winDrop >= missWinDrop ? 'miss' : 'good' }
+  }
   if (bestMate && playedMate && Math.sign(best.score) === Math.sign(played.score)) {
     return { ...result, kind: 'good', reason: 'mate-distance' }
   }
-  return { ...result, kind: 'miss', reason: best.score >= mateScore - 4 ? 'missed-mate' : 'allows-mate' }
+  return { ...result, kind: 'miss', reason: best.score >= maxMateBuffer ? 'missed-mate' : 'allows-mate' }
 }
 
-function rankChoices(candidates, depth, tacticalPlies, halfMoves, repeated, Chess) {
-  for (const candidate of candidates) {
+// The played move receives an exact score first. Every other choice then only has to show
+// whether it beats the best score so far, so most of them stop early. Ties keep the earlier
+// choice, which leaves the played move first and otherwise preserves chess.js legal order.
+function bestChoice(candidates, played, depth, halfMoves, repeated, Chess) {
+  let best = played
+  for (const candidate of [played, ...candidates.filter(other => other !== played)]) {
     const move = candidate.move
     const nextClock = changesMaterialOrPawns(move) ? 0 : halfMoves + 1
     if (!legalMove(move)) throw new Error('The engines disagree about a legal move.')
     nodes = 0
+    g_qNodeCount = 0
     try {
-      // A fresh full window gives each legal root an exact score, including tied choices.
-      candidate.score = -search(depth - 1, tacticalPlies, 1, -Infinity, Infinity, nextClock, repeated, Chess)
+      const floor = candidate === played ? -Infinity : best.score
+      candidate.score = -search(depth - 1, 1, -Infinity, -floor, nextClock, repeated, Chess)
     } finally {
       UnmakeMove(move)
     }
+    if (candidate.score > best.score) best = candidate
   }
+  return best
 }
 
 function evaluateChoice({ fen, history = [] }, playedUci, Chess) {
@@ -159,7 +182,7 @@ function evaluateChoice({ fen, history = [] }, playedUci, Chess) {
   if (!playedRuleMove) throw new Error('The recorded move is illegal in this position.')
   if (legal.length === 1) return {
     kind: 'forced', bestMove: playedUci, bestSan: playedRuleMove.san,
-    lossCp: null, reason: 'forced', depth: 0, tacticalPlies: 0,
+    lossCp: null, reason: 'forced', depth: 0,
   }
 
   if (InitializeFromFen(fen)) throw new Error('The engine could not load this position.')
@@ -181,14 +204,12 @@ function evaluateChoice({ fen, history = [] }, playedUci, Chess) {
   const halfMoves = Number(fields[4])
   const repeated = repeatedPositions(history, fen)
   // If a candidate needs too many nodes, discard the whole pass and compare EVERY
-  // candidate at the same shorter horizon. The final two-ply pass always fits.
-  for (const [depth, tacticalPlies] of [[fullPlies, extraTacticalPlies], [2, 1], [2, 0]]) {
+  // candidate at the same shorter horizon. The final pass asks for one quiescence
+  // search per candidate, which cannot be interrupted and therefore always completes.
+  const played = candidates.find(candidate => candidate.uci === playedUci)
+  for (const depth of [fullPlies, 2, 1]) {
     try {
-      rankChoices(candidates, depth, tacticalPlies, halfMoves, repeated, Chess)
-      const played = candidates.find(candidate => candidate.uci === playedUci)
-      // Prefer the actual move among exact ties. Otherwise preserve chess.js legal order.
-      const best = candidates.reduce((top, candidate) => candidate.score > top.score ? candidate : top, played)
-      return classify(best, played, depth, tacticalPlies)
+      return classify(bestChoice(candidates, played, depth, halfMoves, repeated, Chess), played, depth)
     } catch (error) {
       if (error !== nodeBudgetReached) throw error
     }
