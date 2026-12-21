@@ -1,0 +1,190 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+import { chromium } from '@playwright/test';
+import { createServer } from 'vite';
+
+let browser, server, cache;
+before(async () => {
+  cache = await mkdtemp(path.join(tmpdir(), 'pocket-chess-motion-'));
+  server = await createServer({ cacheDir: cache, logLevel: 'error', server: { host: '127.0.0.1', port: 0 } });
+  await server.listen();
+  browser = await chromium.launch();
+});
+after(async () => {
+  await browser?.close();
+  await server?.close();
+  if (cache) await rm(cache, { recursive: true, force: true });
+});
+
+async function openPage(t, route) {
+  const page = await browser.newPage({ viewport: { width: 320, height: 640 }, hasTouch: true });
+  t.after(() => page.close());
+  await page.addInitScript(() => {
+    localStorage.setItem('pocket-chess-move-animation-speed', '450');
+    // Freeze the real browser effects so assertions sample an exact frame on any machine.
+    const nativeAnimate = Element.prototype.animate;
+    Element.prototype.animate = function (frames, timing) {
+      const animation = nativeAnimate.call(this, frames, timing);
+      if (this.closest('#board, .pc-replay-board')) {
+        animation.pause();
+        animation.currentTime = 0;
+      }
+      return animation;
+    };
+  });
+  await page.goto(server.resolvedUrls.local[0] + route);
+  return page;
+}
+
+async function travelers(board, fraction = 0) {
+  return board.evaluate((node, fraction) => {
+    const center = element => {
+      const rect = element.getBoundingClientRect();
+      return [rect.left + rect.width / 2, rect.top + rect.height / 2];
+    };
+    for (const animation of node.getAnimations({ subtree: true })) {
+      animation.currentTime = animation.effect.getTiming().duration * fraction;
+    }
+    const squares = [...node.querySelectorAll('[data-square]')];
+    return [...node.querySelectorAll('img.pc-motion-traveler')].map(piece => {
+      const [x, y] = center(piece);
+      const at = squares.find(square => {
+        const [file, rank] = center(square);
+        return Math.abs(x - file) < .5 && Math.abs(y - rank) < .5;
+      });
+      return { from: at?.dataset.square, to: piece.parentElement.dataset.square, x, y };
+    });
+  }, fraction);
+}
+
+async function paths(board) {
+  return (await travelers(board)).map(({ from, to }) => from + to).sort();
+}
+
+test('live moves follow the grid, allow input during a rapid reply, and stop on navigation', async t => {
+  const page = await openPage(t, '#board');
+  const board = page.locator('#board');
+  const cell = square => board.locator('[data-square="' + square + '"]');
+  await page.getByRole('heading', { name: 'Your move' }).waitFor();
+  assert.deepEqual(await paths(board), []);
+  await cell('e2').tap();
+  await cell('e4').tap();
+  await page.waitForFunction(() => document.querySelectorAll('#board img.pc-motion-traveler').length === 2);
+  const moving = await travelers(board);
+  const white = moving.find(piece => piece.to === 'e4');
+  const black = moving.find(piece => piece.to !== 'e4');
+  assert.equal(white.from, 'e2');
+  assert.equal(await cell(black.from).getAttribute('data-piece'), '');
+  assert.match(await cell(black.to).getAttribute('data-piece'), /^b/);
+  const halfway = (await travelers(board, .5)).find(piece => piece.to === 'e4');
+  assert.ok(halfway.y < white.y && halfway.y > (await cell('e4').boundingBox()).y);
+
+  await cell('d2').tap();
+  assert.equal(await cell('d2').getAttribute('aria-pressed'), 'true');
+  await page.locator('#game-options').tap();
+  assert.deepEqual(await paths(board), []);
+  await page.locator('#flip-board').tap();
+  assert.equal(await board.locator('.square').first().getAttribute('data-square'), 'h1');
+  await page.reload();
+  await page.getByRole('heading', { name: 'Your move' }).waitFor();
+  assert.deepEqual(await paths(board), []);
+  await page.evaluate(() => localStorage.setItem('pocket-chess-bot-move-delay', '5000'));
+  await cell('d2').tap();
+  await cell('d4').tap();
+  await cell('d4').locator('.pc-motion-traveler').waitFor();
+  const [flippedStart] = await travelers(board);
+  const [flippedMid] = await travelers(board, .5);
+  assert.equal(flippedStart.from + flippedStart.to, 'd2d4');
+  assert.ok(flippedMid.y > flippedStart.y);
+  await page.locator('#stats-tab').tap();
+  await page.getByRole('heading', { name: 'Your record' }).waitFor();
+  assert.equal(await board.locator('.pc-motion-traveler, .pc-motion-ghost').count(), 0);
+});
+
+test('forward and backward replay handle castling, captures, en passant and the promotion picker', async t => {
+  const page = await openPage(t, '#stats');
+  const level = { id: 'casual', name: 'Casual', rating: 850 };
+  const lines = [
+    ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4', 'g8f6', 'e1g1'],
+    ['g2g3', 'd7d5', 'f1g2', 'b8c6', 'd2d3', 'c8f5', 'g1h3', 'd8d7', 'e2e3', 'e8c8'],
+    ['e2e4', 'a7a6', 'e4e5', 'd7d5', 'e5d6'],
+    ['a2a4', 'h7h5', 'a4a5', 'h5h4', 'a5a6', 'h4h3', 'a6b7', 'h3g2', 'b7a8n'],
+  ];
+  const games = lines.map((moves, i) => ({
+    id: 'review-' + i, playerColor: i % 2 ? 'b' : 'w', level, moves,
+    startedAt: 1, endedAt: 2, result: 'loss', reason: 'resignation',
+  }));
+  const active = { id: 'promotion', playerColor: 'w', level, moves: lines[3].slice(0, -1), startedAt: 3 };
+  await page.locator('#backup-file').setInputFiles({
+    name: 'motion.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ format: 'pocket-chess', version: 1, active, games })),
+  });
+  await page.getByRole('dialog').getByRole('button', { name: 'Import backup' }).tap();
+  const board = page.locator('.pc-replay-board');
+  const expected = [['e1g1', 'h1f1'], ['a8d8', 'e8c8'], ['e5d6'], ['b7a8']];
+  for (const [i, line] of lines.entries()) {
+    await page.locator('[data-review="' + i + '"]').tap();
+    assert.deepEqual(await paths(board), []);
+    await page.locator('.pc-move-choice').nth(line.length - 2).tap();
+    assert.deepEqual(await paths(board), []);
+    await page.getByRole('button', { name: 'Next', exact: true }).tap();
+    assert.deepEqual(await paths(board), expected[i]);
+    if (i >= 2) {
+      const capture = board.locator('.pc-motion-ghost:not(.pc-motion-traveler)');
+      const capturedOn = i === 2 ? 'd5' : 'a8';
+      assert.equal(await capture.evaluate(node => node.parentElement.dataset.square), capturedOn);
+      assert.equal(await capture.evaluate(node => getComputedStyle(node).opacity), '1');
+      await travelers(board, .9);
+      assert.equal(await capture.evaluate(node => getComputedStyle(node).opacity), '0');
+    }
+    await page.getByRole('button', { name: 'Previous', exact: true }).tap();
+    assert.deepEqual(await paths(board), expected[i].map(path => path.slice(2) + path.slice(0, 2)).sort());
+    if (i === 3) {
+      const rook = board.locator('[data-square="a8"] img');
+      assert.equal(await rook.evaluate(node => getComputedStyle(node).opacity), '0');
+      await travelers(board, .75);
+      assert.equal(await rook.evaluate(node => getComputedStyle(node).opacity), '1');
+    }
+    await board.evaluate(node => node.getAnimations({ subtree: true }).forEach(animation => animation.finish()));
+    await board.locator('.pc-motion-traveler, .pc-motion-ghost').first().waitFor({ state: 'detached' });
+    await page.locator('#close-dialog').tap();
+  }
+
+  // Resuming the imported board snaps to its position. Committing the underpromotion slides the pawn.
+  const live = page.locator('#board');
+  await page.evaluate(() => localStorage.setItem('pocket-chess-bot-move-delay', '5000'));
+  await page.locator('#board-tab').tap();
+  assert.deepEqual(await paths(live), []);
+  await live.locator('[data-square="b7"]').tap();
+  await live.locator('[data-square="a8"]').tap();
+  await page.locator('[data-promote="n"]').tap();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  const knight = live.locator('[data-square="a8"] img');
+  const pawn = live.locator('.pc-motion-ghost.pc-motion-traveler');
+  assert.deepEqual(await paths(live), ['b7a8']);
+  assert.match(await pawn.evaluate(node => node.style.backgroundImage), /wp\.svg/);
+  assert.equal(await knight.evaluate(node => getComputedStyle(node).opacity), '0');
+  await travelers(live, .92);
+  assert.ok(Number(await knight.evaluate(node => getComputedStyle(node).opacity)) > .5);
+  await live.evaluate(node => node.getAnimations({ subtree: true }).forEach(animation => animation.finish()));
+  await pawn.waitFor({ state: 'detached' });
+  assert.equal(await knight.evaluate(node => getComputedStyle(node).opacity), '1');
+  assert.match(await knight.getAttribute('src'), /wn\.svg$/);
+
+  await page.locator('#stats-tab').tap();
+  await page.locator('[data-review="0"]').tap();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.evaluate(() => localStorage.setItem('pocket-chess-move-animation-speed', 'system'));
+  await page.getByRole('button', { name: 'Next', exact: true }).tap();
+  assert.deepEqual(await paths(board), []);
+  await page.evaluate(() => localStorage.setItem('pocket-chess-move-animation-speed', '120'));
+  await page.getByRole('button', { name: 'Next', exact: true }).tap();
+  assert.deepEqual(await paths(board), ['e7e5']);
+  assert.equal(await board.evaluate(node => node.getAnimations({ subtree: true })[0].effect.getTiming().duration), 120);
+  await page.evaluate(() => localStorage.setItem('pocket-chess-move-animation-speed', '0'));
+  await page.getByRole('button', { name: 'Next', exact: true }).tap();
+  assert.deepEqual(await paths(board), []);
+});

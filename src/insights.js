@@ -1,5 +1,6 @@
 import { Chess } from 'chess.js';
 import { gamePgn, getStats, replayGame } from './model.js';
+import { animateMove, stopBoardMotion } from './motion.js';
 
 const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const periods = [[7, '7 days'], [30, '30 days'], [null, 'All time']];
@@ -294,12 +295,16 @@ export function renderReplay(container, record, pieceUrl = classicPiece) {
   });
   function seek(ply) {
     if (ply < 0 || ply > moves.length) return;
+    const previous = current;
+    stopBoardMotion(board);
     moveButtons[current - 1]?.removeAttribute('aria-current');
     current = ply;
     const move = moves[ply - 1];
     const position = new Chess(move?.after ?? startingFen);
     const title = move ? moveLabel(ply - 1, move) : 'Starting position';
     paintBoard(board, position, move, record.playerColor, title, pieceUrl);
+    if (ply === previous + 1) animateMove(board, move, pieceUrl);
+    if (ply === previous - 1) animateMove(board, moves[previous - 1], pieceUrl, true);
     const turn = ply === moves.length ? 'Final position' : turnLabel(position.turn()) + ' to move';
     positionLabel.replaceChildren(element('strong', null, title), element('span', null, turn));
     start.disabled = prev.disabled = ply === 0;

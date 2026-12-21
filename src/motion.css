@@ -1,0 +1,11 @@
+.pc-motion-ghost {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: contain;
+  pointer-events: none;
+}
+.pc-replay-square > .pc-motion-ghost { inset: 4.5%; }
+.pc-motion-traveler { z-index: 3; pointer-events: none; }

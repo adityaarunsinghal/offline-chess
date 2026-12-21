@@ -3,7 +3,9 @@ import { getBotMove, cancelBotMove } from './engine.js';
 import { LEVELS, getLevel } from './levels.js';
 import { openGameStore, getStats, replayGame, prepareBackup } from './model.js';
 import { watchInstallation, promptInstall, prepareOffline } from './install.js';
+import { botMoveDelay, moveAnimation, readPreference, savePreference } from './play-settings.js';
 import { renderActivity, renderReplay } from './insights.js';
+import { animateMove, stopBoardMotion } from './motion.js';
 import './style.css';
 import './insights.css';
 
@@ -20,7 +22,7 @@ const reasons = {
 };
 const iconPaths = {
   plus: '<path d="M12 5v14M5 12h14"/>',
-  dots: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+  gear: '<path d="m9.5 3-.6 2.3-2 .9-2-.8-2 3.4 1.8 1.6-.2 2.3-1.4 1.7 2 3.5 2.2-.7 1.9 1 .4 2.2h4.7l.5-2.2 2-1 2.1.7 2-3.5-1.6-1.7-.1-2.3 1.7-1.6-2-3.4-2.2.8-1.9-.9-.6-2.3z"/><circle cx="12" cy="11.7" r="3.3"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   flip: '<path d="M4 8h15m-4-4 4 4-4 4M20 16H5m4 4-4-4 4-4"/>',
   flag: '<path d="M5 21V4c4-4 8 3 14-1v11c-6 4-10-3-14 1"/>',
@@ -48,6 +50,7 @@ let store;
 let game;
 let position = new Chess();
 let seenRevision = -1;
+let pendingBoardMove = null;
 let flipped = false;
 let selected;
 let destinations = [];
@@ -74,6 +77,7 @@ function showNotice(message) {
 }
 
 function openDialog(title, kind, html = '', wide = false) {
+  clearViewMotion();
   cancelSearch();
   modalKind = kind;
   el('dialog-title').textContent = title;
@@ -97,9 +101,23 @@ function dialogError(message) {
 
 function cancelSearch() {
   if (botToken) {
+    botToken.abort();
     botToken = null;
     cancelBotMove();
   }
+}
+
+function waitForBotDelay(ms, signal) {
+  if (!ms || signal.aborted) return Promise.resolve();
+  return new Promise(resolve => {
+    const timer = setTimeout(finish, ms);
+    function finish() {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', finish);
+      resolve();
+    }
+    signal.addEventListener('abort', finish, { once: true });
+  });
 }
 
 function route() { return location.hash === '#stats' ? 'stats' : 'board'; }
@@ -110,6 +128,7 @@ function orientation() {
 }
 
 function layoutBoard() {
+  stopBoardMotion(board);
   const white = orientation() === 'w';
   const files = white ? 'abcdefgh' : 'hgfedcba';
   const ranks = white ? '87654321' : '12345678';
@@ -178,9 +197,15 @@ function renderSeat(id, color, rating) {
   const you = color === (game?.playerColor ?? 'w');
   const title = you ? 'You' : (game?.level.name ?? 'Opponent');
   const sub = you ? 'Rating ' + rating : game ? 'Bot · ~' + game.level.rating : '';
-  el(id).innerHTML = `<span class="token"><img alt="" src="${woodUrl(color, you ? 'k' : 'n')}"></span>
+  el(id).innerHTML = `<span class="token"><img alt="" src="${pieceUrl(color, you ? 'k' : 'n')}"></span>
     <span class="identity"><strong>${escapeHtml(title)}</strong><span class="seat-sub">${sub}</span></span>
     <span class="side-name"><span aria-hidden="true" class="stone ${color === 'b' ? 'black' : ''}"></span>${colorName(color)}</span>`;
+}
+
+function renderSeats() {
+  const rating = getStats(store.state).rating;
+  renderSeat('top-seat', otherColor(orientation()), rating);
+  renderSeat('bottom-seat', orientation(), rating);
 }
 
 function renderStatus() {
@@ -246,6 +271,11 @@ function refreshBoard() {
   const previousId = game?.id;
   const previousColor = game?.playerColor;
   game = store.state.active || store.state.games.at(-1);
+  // Keep a preceding, independent piece in flight while the other side's move commits.
+  if (!pendingBoardMove || pendingBoardMove.id !== game?.id || pendingBoardMove.revision !== store.state.revision - 1
+      || pendingBoardMove.nextPly !== game.moves.length || pendingBoardMove.uci !== game.moves.at(-1)) {
+    stopBoardMotion(board);
+  }
   position = game ? replayGame(game) : new Chess();
   seenRevision = store.state.revision;
   setSelection(null);
@@ -254,30 +284,54 @@ function refreshBoard() {
     focusSquare = game?.playerColor === 'b' ? 'e7' : 'e2';
     layoutBoard();
   }
-  const rating = getStats(store.state).rating;
-  renderSeat('top-seat', otherColor(orientation()), rating);
-  renderSeat('bottom-seat', orientation(), rating);
+  renderSeats();
   drawBoard();
   renderMoves();
   renderStatus();
+}
+
+function clearViewMotion() {
+  pendingBoardMove = null;
+  stopBoardMotion(board);
+  stopBoardMotion(dialogBody.querySelector('.pc-replay-board'));
+}
+
+async function playBoardMove(id, ply, move, revision) {
+  const request = { id, revision, nextPly: ply + 1, uci: move.from + move.to + (move.promotion ?? '') };
+  pendingBoardMove = request;
+  const before = position.fen();
+  try {
+    await store.playMove(id, ply, move, revision);
+    if (pendingBoardMove !== request || game?.id !== id || seenRevision !== revision + 1
+        || route() !== 'board' || document.hidden || (dialog.open && modalKind !== 'promote')) return;
+    animateMove(board, new Chess(before).move(move), pieceUrl);
+  } catch (error) {
+    if (pendingBoardMove === request) stopBoardMotion(board);
+    throw error;
+  } finally {
+    if (pendingBoardMove === request) pendingBoardMove = null;
+  }
 }
 
 async function considerBot() {
   if (!store || saving || botToken || botError || dialog.open || document.hidden || route() !== 'board') return;
   const { active, revision } = store.state;
   if (!active || active.playerColor === position.turn()) return;
-  const token = {};
+  const token = new AbortController();
   botToken = token;
   try {
-    const move = await getBotMove(position, active.level.id);
-    if (!move || botToken !== token || store.state.revision !== revision) return;
+    const delay = waitForBotDelay(Number(readPreference(botMoveDelay)), token.signal);
+    const [move] = await Promise.all([getBotMove(position, active.level.id), delay]);
+    if (!move || token.signal.aborted || store.state.revision !== revision ||
+        dialog.open || document.hidden || route() !== 'board') return;
     botToken = null;
-    await store.playMove(active.id, active.moves.length, move, revision);
+    await playBoardMove(active.id, active.moves.length, move, revision);
   } catch (error) {
-    if (error.name === 'AbortError' || store.state.revision !== revision || (botToken && botToken !== token)) return;
+    if (token.signal.aborted || error.name === 'AbortError' || store.state.revision !== revision) return;
     botError = 'Your position is saved. Try the opponent’s move again.';
     renderStatus();
   } finally {
+    token.abort();
     if (botToken === token) botToken = null;
   }
 }
@@ -286,7 +340,7 @@ async function movePiece(move, expectedRevision) {
   if (saving || !game) return;
   saving = true;
   try {
-    await store.playMove(game.id, game.moves.length, move, expectedRevision);
+    await playBoardMove(game.id, game.moves.length, move, expectedRevision);
     if (dialog.open) dialog.close();
   } catch (error) {
     if (dialog.open) dialogError(error.message);
@@ -400,19 +454,37 @@ function gameOptions() {
     pieceStyle = event.target.value;
     try { localStorage.setItem('pocket-chess-piece-style', pieceStyle); } catch { /* The choice lasts for this session. */ }
     drawBoard();
+    renderSeats();
   };
   el('flip-board').onclick = () => {
     flipped = !flipped;
     try { if (flipped) sessionStorage.setItem('flipped-game', game?.id || ''); else sessionStorage.removeItem('flipped-game'); } catch { /* Orientation still works in this tab. */ }
     layoutBoard(); drawBoard();
-    const rating = getStats(store.state).rating;
-    renderSeat('top-seat', otherColor(orientation()), rating); renderSeat('bottom-seat', orientation(), rating);
+    renderSeats();
     dialog.close();
   };
   if (active) {
     const revision = store.state.revision;
     el('resign').onclick = () => confirmation('Resign this game?', 'Your game against ' + active.level.name + ' will count as a loss and update your practice rating.', 'Resign game', () => store.resign(active.id, active.moves.length, revision), true);
   }
+}
+
+function openSettings() {
+  const settings = [botMoveDelay, moveAnimation];
+  const fields = settings.map(setting => {
+    const options = setting.options.map(([value, label]) => `<option value="${value}">${label}</option>`).join('');
+    return `<div class="timing-field"><label class="field-label" for="${setting.key}">${setting.label}</label>
+      <select id="${setting.key}">${options}</select></div>`;
+  }).join('');
+  openDialog('Settings', 'app', `<div class="timing-settings">${fields}</div><div id="install-controls"></div>`);
+  for (const setting of settings) {
+    const control = el(setting.key);
+    control.value = readPreference(setting);
+    control.onchange = () => {
+      if (!savePreference(setting, control.value)) dialogError('This preference will last until you close the app. Device storage is unavailable.');
+    };
+  }
+  installControls();
 }
 
 function installControls() {
@@ -435,7 +507,7 @@ function ratingChart(stats) {
   for (const value of values) { min = Math.min(min,value); max = Math.max(max,value); }
   const span = Math.max(1,max-min);
   const points = values.map((v,i) => (4 + (i * 292 / Math.max(1,values.length-1))).toFixed(2) + ',' + (max === min ? 34 : 62 - (v-min)*55/span).toFixed(2)).join(' ');
-  return `<svg class="rating-chart" role="img" aria-label="Practice rating from ${values[0]} to ${stats.rating}" viewBox="0 0 300 68" preserveAspectRatio="none"><path d="M0 63h300" fill="none" stroke="#d4d2bd"/><polyline points="${points}" stroke="#3b644d" stroke-width="2.8" vector-effect="non-scaling-stroke" fill="none"/></svg><p class="stat-note">Peak ${stats.peakRating} · Started at ${values[0]}</p>`;
+  return `<svg class="rating-chart" role="img" aria-label="Practice rating from ${values[0]} to ${stats.rating}" viewBox="0 0 300 68" preserveAspectRatio="none"><path d="M0 63h300" fill="none" stroke="var(--line)"/><polyline points="${points}" stroke="currentColor" stroke-width="2.8" vector-effect="non-scaling-stroke" fill="none"/></svg><p class="stat-note">Peak ${stats.peakRating} · Started at ${values[0]}</p>`;
 }
 
 function renderStats() {
@@ -552,26 +624,33 @@ function render() {
   void considerBot();
 }
 
-el('app-menu').innerHTML = icon('dots');
+el('app-menu').innerHTML = icon('gear');
 el('close-dialog').innerHTML = icon('close');
 el('new-game').innerHTML = icon('plus') + ' New game';
 el('game-options').innerHTML = icon('settings') + ' Game options';
 el('new-game').onclick = newGameDialog;
 el('game-options').onclick = gameOptions;
-el('app-menu').onclick = () => { openDialog('App options','app','<div id="install-controls"></div>'); installControls(); };
+el('app-menu').onclick = openSettings;
 el('close-dialog').onclick = () => dialog.close();
 dialog.addEventListener('close', () => {
   // Browsers dispatch close on the next frame. A second picker may already be open.
   if (dialog.open) return;
+  stopBoardMotion(dialogBody.querySelector('.pc-replay-board'));
   modalKind = '';
   updateActivity = null;
   importRequest++;
   void considerBot();
 });
+window.addEventListener('pagehide', clearViewMotion);
 el('retry-bot').onclick = () => { botError = ''; renderStatus(); void considerBot(); };
-window.addEventListener('hashchange', () => { if (dialog.open) dialog.close(); render(); window.scrollTo(0,0); });
+window.addEventListener('hashchange', () => {
+  clearViewMotion();
+  if (dialog.open) dialog.close();
+  render();
+  window.scrollTo(0, 0);
+});
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) cancelSearch();
+  if (document.hidden) { clearViewMotion(); cancelSearch(); }
   else if (store) store.refresh().then(render).catch(error => showNotice(error.message));
 });
 watchInstallation(status => { installation = status; if (modalKind === 'app') installControls(); });
