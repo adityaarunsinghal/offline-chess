@@ -1,0 +1,1 @@
+Play chess offline against four bots, then review your moves and progress

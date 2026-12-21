@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Pocket Chess",
-  "short_name": "Pocket Chess",
+  "name": "Offline Chess",
+  "short_name": "Offline Chess",
   "description": "Play offline chess and follow your practice rating.",
   "start_url": "/",
   "scope": "/",

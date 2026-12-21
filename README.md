@@ -1,26 +1,42 @@
-# Pocket Chess
+# Offline Chess
 
-Play chess against four bots on your Android phone and follow your progress over time. The Android installer includes the board, rules, engine, pieces and fonts. You can start your first game in airplane mode.
+Free, open-source chess for Android that needs no internet connection. Play four built-in bots, follow a practice rating and review your own moves. The app has no ads, no accounts and no tracking, and it requests no Android permissions.
+
+![The board during a game](docs/board-1.1.png)
 
 ## Install on Android
 
-1. Open the [private releases page](https://github.com/adityaarunsinghal/pocket-chess/releases/latest) while signed in to the GitHub account that owns this project.
-2. Download the attached Pocket Chess **.apk**, open the download and choose **Install**. If Android asks to allow installation from this source, enable it for the browser or Files app you used.
-3. Open **Pocket Chess** from your home screen. Tap a piece, then a highlighted square. You can also copy the APK to your phone over USB and install it in Files while offline.
+**[Download offline-chess.apk](https://github.com/adityaarunsinghal/offline-chess/releases/latest/download/offline-chess.apk)** · about 0.5 MB · Android 8 or later
 
-Install future releases over your existing copy to keep your games. Android removes app data when you uninstall it or clear its storage. Export a backup from the app before either operation or before moving to another phone. Android and browser installations each have their own local history.
+1. Open the link above on your phone. Every version is also listed on the [releases page](https://github.com/adityaarunsinghal/offline-chess/releases).
+2. Open the downloaded file and choose **Install**. If Android asks to allow installation from this source, enable it for the browser or Files app you used.
+3. Open **Offline Chess** from your home screen. Tap a piece, then a highlighted square.
+
+The installer includes the board, rules, engine, pieces and fonts, so your first game works in airplane mode. You can also copy the APK to a phone over USB and install it from Files.
+
+Install later releases over your existing copy to keep your games. Android removes app data when you uninstall the app or clear its storage. Export a backup from the app before either operation or before moving to another phone. Android and browser installations each have their own local history.
+
+### Check your download
+
+Each release page lists the SHA-256 of its APK. Every official release is signed with the same certificate, whose SHA-256 fingerprint is `9de1e0aa713ea7eee5fb0fc6e28a1f2b817e413974142586537e076597a933ee`. To print the certificate of a file you downloaded, run `apksigner verify --print-certs offline-chess.apk` from the Android build-tools.
+
+An APK you build yourself carries your own signature. Android treats it as a different publisher, so it cannot update an official install.
+
+### Moving from Pocket Chess
+
+Releases 1.0 to 1.2 were named Pocket Chess and used a different application ID, so Offline Chess installs beside it as a separate app. To bring your games across, open **Stats → Export backup** in Pocket Chess, then open **Stats → Import backup** in Offline Chess and choose that file. Uninstall Pocket Chess once your games appear.
 
 ## Play and track progress
 
-Choose White or Black and a bot level. Tap a piece to see legal destinations. Castling, en passant, promotion and drawn positions are supported. Pocket Chess saves each half-move so you can close the app during the bot's turn and return to the board.
+Choose White or Black and a bot level. Tap a piece to see legal destinations. Castling, en passant, promotion and drawn positions are supported. Offline Chess saves each half-move so you can close the app during the bot's turn and return to the board.
 
 Tap **Undo** below the board to return to the position before your last move. It also takes back the bot’s reply if one has arrived. You can undo repeatedly during an unfinished game, including after reopening it. When you play Black, the bot’s opening move stays on the board.
 
-Tap the gear in the top right to open **Settings**. **Bot move delay** sets the minimum reply time, with options from no added delay to five seconds. The engine thinks during the wait. **Move animation speed** controls how pieces slide on the board and in replay. Choose Off, Fast, Normal, Slow or System default. System default follows your device’s reduced-motion preference. Both choices are saved on the device. [Board preview](docs/board-1.1.png) · [Design references](docs/DESIGN.md)
+Tap the gear in the top right to open **Settings**. **Bot move delay** sets the minimum reply time, with options from no added delay to five seconds. The engine thinks during the wait. **Move animation speed** controls how pieces slide on the board and in replay. Choose Off, Fast, Normal, Slow or System default. System default follows your device’s reduced-motion preference. Both choices are saved on the device. [Design references](docs/DESIGN.md)
 
 The practice rating starts at 1200. It updates after a completed game based on the result and the bot's nominal strength. The first ten games are placement games. Wins score 1, draws ½ and losses 0. The rating provides a trend for this set of opponents. It has no calibration to a FIDE, Chess.com or Lichess rating.
 
-You can review finished games a move at a time, see your win/draw/loss record by opponent and color, and follow rating and activity across weeks. A JSON backup includes both your archive and your live game. Each archived game can also be represented in standard PGN notation.
+You can review finished games a move at a time, see your win/draw/loss record by opponent and color, and follow rating and activity across weeks. A JSON backup includes both your archive and your live game. Each archived game can also be exported in standard PGN notation.
 
 ### Move quality and trends
 
@@ -29,6 +45,10 @@ You can review finished games a move at a time, see your win/draw/loss record by
 Open **Game history → Review**, then tap a move in the score sheet or step through the board. For a good move or a miss, the review gives the engine’s preferred move in standard chess notation. The coverage line shows how many of your moves have been analyzed. Analysis pauses when you return to the live board and resumes from saved results when you open Stats. Game backups carry the moves so another installation can rebuild the analysis offline.
 
 Open **Stats → Trends** beside Rating history to chart any of 23 metrics over 7 days, 30 days or all time. Choose a statistic and tap the chart to inspect a date. For game and move metrics, expand **Game filters** to narrow results by color, opponent, opening or weekday. Your rating and streak histories follow the whole record. Move-quality percentages use analyzed decisions, and missing analysis appears as a gap.
+
+## Privacy
+
+Games, ratings and settings live in on-device storage (IndexedDB). The Android package requests no permissions, which means it has no network access, and it disables Android's cloud backup for its data. A backup or PGN file is written only when you export one, to the location you choose in Android's document picker. Nothing is collected, sent or shared. See the [privacy policy](PRIVACY.md).
 
 ## Build from source
 
@@ -40,14 +60,37 @@ npm run build
 npm test
 ```
 
+To run the browser acceptance tests, build first (they load `dist/`), then install Playwright's Chromium once (about 600 MB) and run the suite.
+
+```sh
+npx playwright install chromium
+npm run test:browser
+```
+
+On Linux, use `npx playwright install --with-deps chromium` to install the browser's system libraries as well.
+
 For local PWA use, run `npm run preview` and open the printed localhost URL. Wait for the app's offline-ready indicator before disconnecting. The Android package bundles the same release and works immediately without a web server. See [Android packaging and signing](ANDROID.md).
 
-To rebuild the circular knight artwork used by the header and launcher, run `uv run scripts/icons.py`. The runtime does not require Python.
+To rebuild the circular knight artwork used by the header and launcher, install [uv](https://docs.astral.sh/uv/) and run `uv run scripts/icons.py`. The runtime does not require Python.
 
-## Source and privacy
+See the [engine notes](ENGINE.md) for how the bots and the move review work.
 
-The app uses [chess.js](https://github.com/jhlywa/chess.js) for the rules and [GarboChess-JS](https://github.com/glinscott/Garbochess-JS) for local play. The bundled engine license, chess.js notice, and artwork and font licenses ship with the app. See [engine notes](ENGINE.md).
+## Contributing
 
-Games and ratings live in IndexedDB on your device. The Android package requests zero internet permissions and disables OS cloud backup. Your exported files go to the location you choose in Android's document picker.
+Bug reports and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first. To report a security problem privately, follow [SECURITY.md](SECURITY.md).
 
-Browser acceptance runs against the built release with `npx playwright install chromium` and `npm run test:browser`.
+## License
+
+Copyright © 2026 Aditya Singhal.
+
+Offline Chess is free software. You can redistribute it and modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License or (at your option) any later version. It is distributed without any warranty. See [LICENSE](LICENSE) for the full text.
+
+Bundled third-party work keeps its own license. Each notice ships inside the app.
+
+| Component | Used for | License |
+| --- | --- | --- |
+| [chess.js](https://github.com/jhlywa/chess.js) 1.4.0 | Rules and legal moves | [BSD-2-Clause](public/licenses/chess.js-BSD-2-Clause.txt) |
+| [GarboChess-JS](https://github.com/glinscott/Garbochess-JS) by Gary Linscott | Bot play and move review | [BSD-3-Clause style](public/engine/garbochess-LICENSE.txt) |
+| [Staunton Pieces](https://github.com/clarkerubber/Staunton-Pieces) by James Clarke | Wood piece set | [MIT](public/pieces/LICENSE.txt) |
+| Chess pieces by Colin M.L. Burnett | Classic piece set | [BSD-3-Clause](public/pieces/LICENSE.txt) |
+| Barlow Condensed, DM Sans | Typefaces | SIL Open Font License 1.1 ([Barlow](public/fonts/Barlow-Condensed-LICENSE.txt), [DM Sans](public/fonts/DM-Sans-LICENSE.txt)) |

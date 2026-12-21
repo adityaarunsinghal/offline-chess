@@ -8,7 +8,7 @@ import { createServer } from 'vite';
 
 let browser, server, cache;
 before(async () => {
-  cache = await mkdtemp(path.join(tmpdir(), 'pocket-chess-motion-'));
+  cache = await mkdtemp(path.join(tmpdir(), 'offline-chess-motion-'));
   server = await createServer({ cacheDir: cache, logLevel: 'error', server: { host: '127.0.0.1', port: 0 } });
   await server.listen();
   browser = await chromium.launch();

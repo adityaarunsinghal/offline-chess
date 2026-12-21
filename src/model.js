@@ -3,8 +3,14 @@ import { LEVELS } from './levels.js';
 
 export const STARTING_RATING = 1200;
 export const PLACEMENT_GAMES = 10;
+// The app shipped as Pocket Chess through 1.2.0. Backup, database, cache and preference
+// identifiers keep that name so earlier exported backups and browser installs stay readable.
 const BACKUP_FORMAT = 'pocket-chess';
 const BACKUP_VERSION = 1;
+// Far above any real archive (an export is a few hundred bytes per game), and low enough
+// that a crafted file is refused before it can exhaust a phone's memory.
+export const MAX_BACKUP_BYTES = 50 * 1024 * 1024;
+const MAX_BACKUP_GAMES = 100000;
 const UCI = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
 const gameFields = ['id', 'playerColor', 'level', 'moves', 'startedAt'];
 const finishedFields = [...gameFields, 'result', 'reason', 'endedAt'];
@@ -72,7 +78,9 @@ function outcome(chess, playerColor) {
 
 export function gamePgn(game) {
   const chess = replayGame(game);
-  const botName = 'Pocket Chess ' + game.level.name;
+  // chess.js writes tag values as given, so quote marks and backslashes are escaped here.
+  const tagText = value => String(value).replace(/[\\"]/g, '\\$&');
+  const botName = tagText('Offline Chess ' + game.level.name);
   const date = new Date(game.startedAt).toISOString().slice(0, 10).replaceAll('-', '.');
   let result = '*';
   if (game.result === 'draw') result = '1/2-1/2';
@@ -80,13 +88,13 @@ export function gamePgn(game) {
     const whiteWon = (game.result === 'win') === (game.playerColor === 'w');
     result = whiteWon ? '1-0' : '0-1';
   }
-  chess.setHeader('Event', 'Pocket Chess practice');
+  chess.setHeader('Event', 'Offline Chess practice');
   chess.setHeader('Site', 'Local');
   chess.setHeader('Date', date);
   chess.setHeader('White', game.playerColor === 'w' ? 'Player' : botName);
   chess.setHeader('Black', game.playerColor === 'b' ? 'Player' : botName);
   chess.setHeader('Result', result);
-  if (game.reason) chess.setHeader('Termination', game.reason.replaceAll('-', ' '));
+  if (game.reason) chess.setHeader('Termination', tagText(game.reason.replaceAll('-', ' ')));
   return chess.pgn({ maxWidth: 80 });
 }
 
@@ -171,11 +179,13 @@ function* checkBackupGame(game, completed) {
 
 function readBackup(text) {
   try {
+    requireValue(text.length <= MAX_BACKUP_BYTES, 'The file is larger than 50 MB.');
     const data = JSON.parse(text);
     requireValue(data?.format === BACKUP_FORMAT && data.version === BACKUP_VERSION,
-      'Choose a Pocket Chess version 1 backup.');
+      'Choose an Offline Chess version 1 backup.');
     requireValue(hasFields(data, ['format', 'version', 'active', 'games']) && Array.isArray(data.games),
       'The backup has missing or unknown fields.');
+    requireValue(data.games.length <= MAX_BACKUP_GAMES, 'The backup holds more than 100,000 games.');
     return data;
   } catch (error) {
     const message = error instanceof SyntaxError ? 'The file is not valid JSON.' : error.message;

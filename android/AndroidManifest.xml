@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="io.pocketchess.offline">
+    package="com.adityasinghal.offlinechess">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
     <application
-        android:label="Pocket Chess"
+        android:label="Offline Chess"
         android:icon="@drawable/ic_launcher"
         android:theme="@style/ChessTheme"
         android:enableOnBackInvokedCallback="false"
@@ -11,7 +11,7 @@
         android:usesCleartextTraffic="false"
         android:supportsRtl="true">
         <activity
-            android:name="io.pocketchess.offline.MainActivity"
+            android:name="com.adityasinghal.offlinechess.MainActivity"
             android:exported="true"
             android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|uiMode"
             android:windowSoftInputMode="adjustResize">

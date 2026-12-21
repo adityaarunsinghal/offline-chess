@@ -220,7 +220,7 @@ function paintBoard(board, position, move, playerColor, description, pieceUrl) {
 }
 
 function exportPgn(record, control, status) {
-  const filename = 'pocket-chess-' + record.id + '.pgn';
+  const filename = 'offline-chess-' + record.id + '.pgn';
   const type = 'application/x-chess-pgn';
   let onNativeResult;
   try {

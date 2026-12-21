@@ -9,7 +9,7 @@ import { Chess } from 'chess.js';
 import { createServer } from 'vite';
 
 test('narrow-screen activity, legal replay positions, notation, and portable PGN', async t => {
-  const cache = await mkdtemp(path.join(tmpdir(), 'pocket-chess-insights-'));
+  const cache = await mkdtemp(path.join(tmpdir(), 'offline-chess-insights-'));
   t.after(() => rm(cache, { recursive: true, force: true }));
   const server = await createServer({
     configFile: false, cacheDir: cache, logLevel: 'error',
@@ -94,7 +94,7 @@ test('narrow-screen activity, legal replay positions, notation, and portable PGN
   roundtrip.loadPgn(await readFile(await download.path(), 'utf8'));
   assert.equal(roundtrip.history().at(-1), 'bxa8=N');
   assert.equal(roundtrip.getHeaders().Result, '1-0');
-  assert.equal(download.suggestedFilename(), 'pocket-chess-local-replay.pgn');
+  assert.equal(download.suggestedFilename(), 'offline-chess-local-replay.pgn');
 
   await page.evaluate(() => window.openReplay(2));
   await action('End').click();

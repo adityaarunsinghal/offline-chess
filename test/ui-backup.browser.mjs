@@ -8,7 +8,7 @@ import { chromium } from '@playwright/test';
 import { createServer } from 'vite';
 
 test('a valid backup can immediately follow a corrupt file and round-trip through the device record', async t => {
-  const cache = await mkdtemp(path.join(tmpdir(), 'pocket-chess-backup-'));
+  const cache = await mkdtemp(path.join(tmpdir(), 'offline-chess-backup-'));
   t.after(() => rm(cache, { recursive: true, force: true }));
   const server = await createServer({
     cacheDir: cache, logLevel: 'error', server: { host: '127.0.0.1', port: 0 },

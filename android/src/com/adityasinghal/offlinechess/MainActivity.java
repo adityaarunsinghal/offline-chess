@@ -1,4 +1,4 @@
-package io.pocketchess.offline;
+package com.adityasinghal.offlinechess;
 
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
@@ -177,7 +177,7 @@ public final class MainActivity extends Activity {
         @JavascriptInterface
         public void saveFile(String filename, String mimeType, String text) {
             runOnUiThread(() -> {
-                if (exportInProgress || !isBundled(Uri.parse(board.getUrl()))) {
+                if (filename == null || text == null || exportInProgress || !isBundled(Uri.parse(board.getUrl()))) {
                     exportResult("error");
                     return;
                 }

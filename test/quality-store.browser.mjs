@@ -7,7 +7,7 @@ import { chromium } from '@playwright/test';
 import { createServer } from 'vite';
 
 async function session(t) {
-  const cache = await mkdtemp(path.join(tmpdir(), 'pocket-chess-quality-'));
+  const cache = await mkdtemp(path.join(tmpdir(), 'offline-chess-quality-'));
   t.after(() => rm(cache, { recursive: true, force: true }));
   const server = await createServer({ configFile: false, cacheDir: cache, logLevel: 'error',
     server: { host: '127.0.0.1', port: 0 } });

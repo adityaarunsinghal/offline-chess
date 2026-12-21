@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["Pillow==11.3.0", "aggdraw==1.4.1"]
 # ///
-"""Draw the circular Pocket Chess knight and its mask-safe Android artwork."""
+"""Draw the circular Offline Chess knight and its mask-safe Android artwork."""
 from pathlib import Path
 
 import aggdraw

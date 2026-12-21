@@ -548,7 +548,7 @@ function installControls() {
   const slot = el('install-controls');
   if (!slot) return;
   const status = offlineReady ? 'Ready offline' : error ? 'Offline setup interrupted' : 'Preparing offline…';
-  const guidance = error || (!standalone && !canInstall ? 'In Android Chrome, open the browser menu and choose Install app or Add to Home screen.' : standalone ? 'Pocket Chess is installed on this device.' : 'Install Pocket Chess for quick access from your home screen.');
+  const guidance = error || (!standalone && !canInstall ? 'In Android Chrome, open the browser menu and choose Install app or Add to Home screen.' : standalone ? 'Offline Chess is installed on this device.' : 'Install Offline Chess for quick access from your home screen.');
   slot.innerHTML = `<h3>${status}</h3><p class="field-note">${escapeHtml(guidance)}</p><div class="backup-actions">
     ${error ? '<button id="retry-offline" class="button">Retry offline setup</button>' : ''}
     ${!standalone && canInstall ? '<button id="install-app" class="button primary">Install app</button>' : ''}</div>`;
@@ -625,7 +625,7 @@ function renderStats() {
 }
 
 function exportBackup() {
-  const filename = 'pocket-chess-' + new Date().toISOString().slice(0,10) + '.json';
+  const filename = 'offline-chess-' + new Date().toISOString().slice(0,10) + '.json';
   const data = store.exportBackup();
   if (window.PocketChessAndroid?.saveFile) {
     const onExport = event => {

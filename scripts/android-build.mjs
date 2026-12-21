@@ -9,8 +9,14 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const local = path.join(root, '.local');
 const dist = path.join(root, 'dist');
 const android = path.join(root, 'android');
-const debug = process.argv[2] === '--debug';
-if (process.argv.length > (debug ? 3 : 2)) throw new Error('Usage: node scripts/android-build.mjs [--debug]');
+const appId = 'com.adityasinghal.offlinechess';
+const flags = process.argv.slice(2);
+const debug = flags[0] === '--debug';
+// An unsigned build lets a store or a reproducibility check apply its own signature.
+const unsigned = flags[0] === '--unsigned';
+if (flags.length > 1 || (flags.length === 1 && !debug && !unsigned)) {
+  throw new Error('Usage: node scripts/android-build.mjs [--debug | --unsigned]');
+}
 if (!existsSync(path.join(dist, 'index.html')) || !existsSync(path.join(dist, 'icons/icon-192.png'))) {
   throw new Error('Build the web app and its icons first with npm run build.');
 }
@@ -36,17 +42,22 @@ const env = { ...process.env, JAVA_HOME: java, PATH: path.join(java, 'bin') + pa
 const run = (binary, args, options = {}) => execFileSync(binary, args, { env, stdio: 'inherit', ...options });
 const jdk = binary => path.join(java, 'bin', binary);
 const androidTool = binary => path.join(tools, binary);
-const { version } = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
+const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
+const { version } = pkg;
 const parts = /^(\d+)\.(\d+)\.(\d+)$/.exec(version)?.slice(1).map(Number);
 if (!parts || parts[0] > 2100 || parts[1] > 999 || parts[2] > 999) throw new Error('Use a numeric Android release version (major.minor.patch).');
 const versionCode = parts[0] * 1000000 + parts[1] * 1000 + parts[2];
+// Store tooling reads the code as a literal, so package.json records it beside the version.
+if (pkg.android?.versionCode !== versionCode) {
+  throw new Error('Set android.versionCode in package.json to ' + versionCode + ' for version ' + version + '.');
+}
 
 mkdirSync(local, { recursive: true, mode: 0o700 });
 const signing = debug ? path.join(local, 'android-qa-signing')
   : path.resolve(process.env.POCKET_CHESS_SIGNING_DIR || path.join(local, 'android-signing'));
 const passPath = path.join(signing, 'password');
 const keyPath = path.join(signing, 'pocket-chess.p12');
-if (!existsSync(signing)) {
+if (!unsigned && !existsSync(signing)) {
   // Publish a complete key and its password together, including on concurrent first builds.
   mkdirSync(path.dirname(signing), { recursive: true, mode: 0o700 });
   const tempKey = mkdtempSync(path.join(path.dirname(signing), '.new-chess-key-'));
@@ -68,13 +79,13 @@ if (!existsSync(signing)) {
     rmSync(tempKey, { recursive: true, force: true });
   }
 }
-if (!existsSync(passPath) || !existsSync(keyPath)) {
+if (!unsigned && (!existsSync(passPath) || !existsSync(keyPath))) {
   throw new Error('The signing directory is incomplete. Restore its key and password together.');
 }
 
 const releases = path.join(local, 'releases');
 mkdirSync(releases, { recursive: true, mode: 0o700 });
-const output = path.join(releases, 'pocket-chess-' + version + (debug ? '-qa' : '') + '.apk');
+const output = path.join(releases, 'offline-chess-' + version + (debug ? '-qa' : unsigned ? '-unsigned' : '') + '.apk');
 const work = mkdtempSync(path.join(local, 'android-build-'));
 try {
   const res = path.join(work, 'res');
@@ -83,7 +94,7 @@ try {
   cpSync(path.join(dist, 'icons/icon-192.png'), path.join(res, 'drawable-nodpi/ic_launcher.png'));
   cpSync(path.join(dist, 'icons/maskable.png'), path.join(res, 'drawable-nodpi/launcher_foreground.png'));
   let manifest = readFileSync(path.join(android, 'AndroidManifest.xml'), 'utf8');
-  if (debug) manifest = manifest.replace('package="io.pocketchess.offline"', 'package="io.pocketchess.offline.qa"')
+  if (debug) manifest = manifest.replace('package="' + appId + '"', 'package="' + appId + '.qa"')
     .replace('<application', '<application android:debuggable="true"');
   const manifestPath = path.join(work, 'AndroidManifest.xml');
   writeFileSync(manifestPath, manifest);
@@ -96,7 +107,7 @@ try {
   const dex = path.join(work, 'dex');
   mkdirSync(classes);
   mkdirSync(dex);
-  const sourceDir = path.join(android, 'src/io/pocketchess/offline');
+  const sourceDir = path.join(android, 'src', ...appId.split('.'));
   const sources = readdirSync(sourceDir).filter(name => name.endsWith('.java')).map(name => path.join(sourceDir, name));
   run(jdk('javac'), ['--release', '8', '-parameters', '-Xlint:-options', '-encoding', 'UTF-8',
     '-classpath', androidJar, '-d', classes, ...sources]);
@@ -106,14 +117,17 @@ try {
   run(jdk('jar'), ['uf', packaged, '-C', dex, 'classes.dex']);
   const aligned = path.join(work, 'aligned.apk');
   run(androidTool('zipalign'), ['-f', '4', packaged, aligned]);
-  const signed = path.join(work, 'signed.apk');
-  run(androidTool('apksigner'), ['sign', '--ks', keyPath, '--ks-key-alias', 'pocket-chess',
-    '--ks-pass', 'env:CHESS_SIGN_PASS', '--v4-signing-enabled', 'false', '--out', signed, aligned],
-  { env: { ...env, CHESS_SIGN_PASS: readFileSync(passPath, 'utf8').trim() } });
-  run(androidTool('apksigner'), ['verify', '--verbose', signed]);
+  let signed = aligned;
+  if (!unsigned) {
+    signed = path.join(work, 'signed.apk');
+    run(androidTool('apksigner'), ['sign', '--ks', keyPath, '--ks-key-alias', 'pocket-chess',
+      '--ks-pass', 'env:CHESS_SIGN_PASS', '--v4-signing-enabled', 'false', '--out', signed, aligned],
+    { env: { ...env, CHESS_SIGN_PASS: readFileSync(passPath, 'utf8').trim() } });
+    run(androidTool('apksigner'), ['verify', '--verbose', signed]);
+  }
   run(androidTool('zipalign'), ['-c', '4', signed]);
   const badging = run(androidTool('aapt'), ['dump', 'badging', signed], { stdio: 'pipe', encoding: 'utf8' });
-  const id = debug ? 'io.pocketchess.offline.qa' : 'io.pocketchess.offline';
+  const id = debug ? appId + '.qa' : appId;
   if (!badging.includes("package: name='" + id + "' versionCode='" + versionCode + "'") ||
       /^uses-permission/gm.test(badging)) throw new Error('APK package or requested permissions did not match.');
   renameSync(signed, output);

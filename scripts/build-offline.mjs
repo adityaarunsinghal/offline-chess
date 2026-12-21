@@ -14,6 +14,17 @@ async function walk(folder) {
   return files.sort();
 }
 
+// The APK sends this policy as a response header. A static host may not, so the built page carries it too.
+// Vite's development server injects inline styles, which is why the source index.html has no policy.
+const policy = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; worker-src 'self'; "
+  + "frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'self'";
+const indexPath = path.join(dist, 'index.html');
+const index = await readFile(indexPath, 'utf8');
+const charset = '<meta charset="UTF-8">';
+if (!index.includes(charset)) throw new Error('index.html is missing its charset tag.');
+await writeFile(indexPath, index.replace(charset,
+  charset + '\n  <meta http-equiv="Content-Security-Policy" content="' + policy + '">'));
+
 const assets = [];
 for (const file of await walk(dist)) {
   const contents = await readFile(file);

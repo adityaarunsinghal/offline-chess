@@ -171,7 +171,7 @@ test('resumes a known level at its recorded rating and keeps a prepared import i
   await store.resign(store.state.active.id, 2);
   assert.equal(store.state.games[0].level.rating, 1600);
   assert.equal(getStats(store.state).rating, 1194);
-  assert.match(gamePgn(store.state.games[0]), /Pocket Chess Previous club/);
+  assert.match(gamePgn(store.state.games[0]), /Offline Chess Previous club/);
 });
 
 test('preserves an underpromotion and records an actual stalemate as a draw', async t => {
@@ -239,4 +239,21 @@ test('Undo restores special moves from saved history and leaves finished results
     assert.equal(getStats(store.state).rating, rating);
     await store.discardGame(game.id, prior.moves.length);
   }
+});
+
+test('an oversized or overfull backup is refused before any game is checked', async () => {
+  const overfull = JSON.stringify({ format: 'pocket-chess', version: 1, active: null, games: new Array(100001).fill(null) });
+  await assert.rejects(prepareBackup(overfull), /more than 100,000 games/);
+  assert.throws(() => validateBackup(overfull), /more than 100,000 games/);
+  const oversized = ' '.repeat(50 * 1024 * 1024 + 1);
+  await assert.rejects(prepareBackup(oversized), /larger than 50 MB/);
+});
+
+test('PGN tags escape quote marks and backslashes from a stored opponent name', () => {
+  const game = { id: 'quoted', playerColor: 'w', level: { id: 'club', name: 'Club "\\" x', rating: 1250 },
+    moves: ['e2e4'], startedAt: 1_800_000_000_000 };
+  const pgn = gamePgn(game);
+  // The PGN standard escapes a quote mark as \" and a backslash as \\ inside a tag value.
+  assert.match(pgn, /\[Black "Offline Chess Club \\"\\\\\\" x"\]/);
+  assert.match(pgn, /\n\n1\. e4 \*$/);
 });

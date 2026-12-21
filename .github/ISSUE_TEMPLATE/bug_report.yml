@@ -1,0 +1,50 @@
+name: Bug report
+description: Something in Offline Chess does not work the way it should.
+labels: [bug]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Say what you saw and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: If a particular game triggers it, export its PGN from Game history and paste it here.
+      placeholder: |
+        1. Start a new game as Black against Club
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: app-version
+    attributes:
+      label: App version
+      description: Long-press the app icon, choose App info, and scroll to the bottom.
+      placeholder: "1.3.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: source
+    attributes:
+      label: Where did you get the app?
+      options:
+        - APK from GitHub Releases
+        - Built it myself
+        - Browser (PWA)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device and Android version
+      placeholder: "Pixel 7, Android 15"
+  - type: input
+    id: webview
+    attributes:
+      label: Android System WebView version
+      description: Settings, Apps, Android System WebView. Rendering and engine problems often depend on it.

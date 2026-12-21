@@ -1,6 +1,6 @@
 # Offline opponents
 
-Pocket Chess uses Gary Linscott’s GarboChess-JS to choose moves in a local Web Worker. chess.js 1.4.0 owns the game state, generates legal moves and adjudicates checkmate, stalemate, insufficient material, threefold repetition and the fifty-move rule. The game checks each suggested move, including the exact promotion piece, against that list.
+Offline Chess uses Gary Linscott’s GarboChess-JS to choose moves in a local Web Worker. chess.js 1.4.0 owns the game state, generates legal moves and adjudicates checkmate, stalemate, insufficient material, threefold repetition and the fifty-move rule. The game checks each suggested move, including the exact promotion piece, against that list.
 
 | Opponent | Nominal rating | How it plays |
 | --- | ---: | --- |

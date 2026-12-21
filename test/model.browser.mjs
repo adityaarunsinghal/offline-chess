@@ -10,7 +10,7 @@ import { createServer } from 'vite';
 import { LEVELS } from '../src/levels.js';
 
 async function browserSession(t) {
-  const cache = await mkdtemp(path.join(tmpdir(), 'pocket-chess-indexeddb-'));
+  const cache = await mkdtemp(path.join(tmpdir(), 'offline-chess-indexeddb-'));
   t.after(() => rm(cache, { recursive: true, force: true }));
   const server = await createServer({
     configFile: false, cacheDir: cache, logLevel: 'error',
@@ -20,7 +20,7 @@ async function browserSession(t) {
       configureServer(vite) {
         vite.middlewares.use('/model-fixture', (_request, response) => {
           response.setHeader('Content-Type', 'text/html; charset=utf-8');
-          response.end('<!doctype html><title>Pocket Chess records test</title>');
+          response.end('<!doctype html><title>Offline Chess records test</title>');
         });
       },
     }],
