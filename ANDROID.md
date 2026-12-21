@@ -22,6 +22,8 @@ npm run android
 
 The release APK appears in `.local/releases/offline-chess-<version>.apk`. To package without signing, for a store or a reproducibility check that applies its own signature, run `npm run android -- --unsigned`. That build needs no signing key and writes `offline-chess-<version>-unsigned.apk`. The script compiles the native Activity, bundles the current `dist/`, aligns and signs the APK, and checks its signature, package ID and requested permissions. Run the web build again after changing the game.
 
+A build on your own machine is for development and testing. The official APK comes from the reproducible build below.
+
 The minimum Android API is 26 (Android 8). The web bundle targets Chromium 100 or later. A recent Android System WebView is required. The release targets API 36 (Android 16), the level Google Play requires of new apps and updates. The application ID is `com.adityasinghal.offlinechess`. Its assets use the persistent virtual origin `https://appassets.androidplatform.net/` inside WebView. Android serves those URLs directly from the APK while blocking network loads. The native edition opens the bundled version immediately on launch and skips service worker installation. Games stay in the app's local IndexedDB.
 
 From Android 15 the system draws an app that targets API 35 or later edge to edge, and target 36 cannot opt out. The Activity therefore pads the WebView by the status bar, navigation bar and display cutout, and hides those insets from the page, so the page lays out the same way on every WebView version and `env(safe-area-inset-*)` stays 0. The status bar area takes the colour of the page's header band, with light icons, and the navigation bar area the colour of the page background, with icons that contrast. The page reports which theme it shows with `window.PocketChessAndroid.setTheme('light')` or `setTheme('dark')`; any other value is ignored, and the last theme is remembered for the first frame of the next launch. The four colours are constants in `MainActivity.java` and must match the page's style sheet. From Android 10, `prefers-color-scheme` in the page follows the device's dark setting, and WebView's own darkening of pages is switched off. Back closes an open dialog first and leaves the app otherwise, through `OnBackInvokedCallback` from Android 13 and through `onBackPressed` before that.
@@ -58,6 +60,20 @@ To keep one identity, give Play a copy of the existing release key. Google's [Pl
 
 Play checks each uploaded bundle against the app's upload key. The bundle from `npm run android -- --bundle` is signed with the key in the signing directory. Google recommends an upload key that differs from the app signing key; if one is registered in Play Console, keep it in its own directory under the same file names and alias, and build the bundle with `POCKET_CHESS_SIGNING_DIR` pointing there. Keep building the APK with the release key.
 
+## Reproducible build
+
+The official APK is built in a container, so that anyone can rebuild the same bytes from the same commit. `scripts/reproducible/Dockerfile` pins the toolchain: Debian trixie on amd64, which is what F-Droid's build server runs, by image digest and package snapshot; Debian's OpenJDK 21; Node.js 24.24.0; Android build-tools 36.0.0 and platform 36 revision 2. Each download is checked against its SHA-256. With Docker installed, run the following command.
+
+```sh
+sh scripts/reproducible-build.sh
+```
+
+It writes `.local/releases/offline-chess-<version>-unsigned.apk` and prints its SHA-256. The result does not depend on the checkout path, the time, the time zone, the locale or the host machine. It does depend on every file in the source tree, so build a release from a clean checkout of its tag. The first run downloads the toolchain and leaves an image of about 1 GB. Later runs take under a minute. On Apple Silicon, Docker runs the amd64 image under emulation.
+
+`npm run android` on your own machine matches the container only when `javac` comes from JDK 21. JDK 25 and 27 compile the Activity to different bytecode, and the build prints a note when it sees a release other than 21. The web bundle is the same on macOS and Linux and on arm64 and amd64, so `classes.dex` is the only APK entry that depends on the JDK.
+
+To change a pinned version, edit the Dockerfile and rebuild. A draft build recipe for F-Droid, which rebuilds the same APK on F-Droid's own server, is in `fdroid/`.
+
 ## Release identity
 
 The first build creates a dedicated signing key and password under `.local/android-signing/` on the build machine. That directory and generated APKs are Git-ignored. Keep the signing directory in a private backup, including both `pocket-chess.p12` and `password`. A public certificate or old APK cannot replace the private signing key for an update.
@@ -70,17 +86,38 @@ Increment the numeric `major.minor.patch` version in the package and lockfile fo
 
 ## Publish a release
 
-Tag the release commit as `v<version>`, build the signed APK, and attach it to the GitHub release under the fixed name `offline-chess.apk`. The fixed name keeps the README's download link pointing at the newest version.
+Tag the release commit as `v<version>`. From a clean checkout of that tag, build the unsigned APK in the container, sign that file on the host, verify the signed file against the source, and attach it to the GitHub release under the fixed name `offline-chess.apk`. The fixed name keeps the README's download link pointing at the newest version.
 
 ```sh
 npm ci && npm run build && npm test && npm run test:browser
-npm run android
+git status --short                 # must print nothing
+sh scripts/reproducible-build.sh   # builds the unsigned APK and prints its SHA-256
+node scripts/android-sign.mjs      # signs it with the release key
+sh scripts/verify-apk.sh .local/releases/offline-chess-<version>.apk
 cp .local/releases/offline-chess-<version>.apk /tmp/offline-chess.apk
 shasum -a 256 /tmp/offline-chess.apk
 gh release create v<version> /tmp/offline-chess.apk --title "Offline Chess <version>" --notes-file notes.md
 ```
 
-Put the SHA-256 and the signing certificate fingerprint in the release notes. Add a matching `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt` of 500 characters or fewer before tagging, because store tooling reads it from the tag.
+Publish only if `verify-apk.sh` prints `MATCH` and names the release certificate. `scripts/android-sign.mjs` reads the key from `POCKET_CHESS_SIGNING_DIR` or `.local/android-signing/`, never creates one, and writes `.local/releases/offline-chess-<version>.apk`. It signs with `apksigner sign --alignment-preserved true`. Without that option, apksigner from build-tools 35 or later rewrites the padding of every uncompressed entry, and the signature can no longer be copied onto a rebuild. `npm run android` still builds and signs in one step for testing, but its APK matches the source only when the host JDK is release 21.
+
+Put the SHA-256 of the signed APK, the SHA-256 of the unsigned APK and the signing certificate fingerprint in the release notes. Add a matching `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt` of 500 characters or fewer before tagging, because store tooling reads it from the tag.
+
+## Verify a release yourself
+
+From release 1.4.0, anyone with Docker and this repository can check that a published APK was built from its tagged source.
+
+```sh
+git clone https://github.com/adityaarunsinghal/offline-chess.git
+cd offline-chess
+git checkout v<version>
+curl -Lo /tmp/offline-chess.apk https://github.com/adityaarunsinghal/offline-chess/releases/download/v<version>/offline-chess.apk
+sh scripts/verify-apk.sh /tmp/offline-chess.apk
+```
+
+The script rebuilds the APK in the container, copies the signature from the downloaded APK onto the fresh build with `apksigcopier`, and checks the result with `apksigner`. F-Droid verifies a reproducible build the same way. A signature covers every byte of an APK, so it is valid for the rebuild only if the rebuild is identical to what was signed.
+
+The script prints `MATCH` when the signature is valid for the rebuild, and says whether the signer is the release certificate above. Otherwise it prints `DIFF` and lists the entries that differ. It exits with status 0 for a match and 1 for a difference.
 
 ## Emulator checks
 

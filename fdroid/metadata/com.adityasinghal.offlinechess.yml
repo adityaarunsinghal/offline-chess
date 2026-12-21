@@ -1,0 +1,41 @@
+Categories:
+  - Board Game
+License: GPL-3.0-or-later
+AuthorName: Aditya Singhal
+SourceCode: https://github.com/adityaarunsinghal/offline-chess
+IssueTracker: https://github.com/adityaarunsinghal/offline-chess/issues
+Changelog: https://github.com/adityaarunsinghal/offline-chess/releases
+
+AutoName: Offline Chess
+
+RepoType: git
+Repo: https://github.com/adityaarunsinghal/offline-chess.git
+Binaries: 
+  https://github.com/adityaarunsinghal/offline-chess/releases/download/v%v/offline-chess.apk
+
+Builds:
+  - versionName: 1.4.0
+    versionCode: 1004000
+    commit: '0000000000000000000000000000000000000000'
+    sudo:
+      - apt-get update
+      - apt-get install -y libatomic1
+      - curl -fsSLo /tmp/node.tar.gz https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.gz
+      - echo 'dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937  /tmp/node.tar.gz'
+        | sha256sum -c -
+      - tar -xzf /tmp/node.tar.gz -C /usr/local --strip-components=1
+    output: .local/releases/offline-chess-*-unsigned.apk
+    prebuild: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+    build:
+      - export OFFLINE_CHESS_REPRODUCIBLE=1
+      - npm ci --no-audit --no-fund
+      - npm run build
+      - node scripts/android-build.mjs --unsigned
+
+AllowedAPKSigningKeys: 9de1e0aa713ea7eee5fb0fc6e28a1f2b817e413974142586537e076597a933ee
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags ^v[0-9.]+$
+UpdateCheckData: package.json|"versionCode":\s*(\d+)|.|"version":\s*"([\d.]+)"
+CurrentVersion: 1.4.0
+CurrentVersionCode: 1004000
