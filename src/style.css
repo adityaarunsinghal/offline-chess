@@ -428,6 +428,20 @@ main {
 .move-row:last-child { border-bottom: 0; }
 .move-row .number { color: var(--muted); font-size: .78rem; align-self: center; }
 .move-row .latest { font-weight: 700; color: var(--cobalt-dark); background: var(--blue-wash); }
+.score-move, .pc-move-san {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+}
+.capture-piece {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  object-fit: contain;
+  background: var(--piece-well, #e6ecf1);
+  border-radius: 3px;
+}
 .empty-moves { padding: 12px 10px; font-size: .87rem; color: var(--muted); }
 
 .storage-warning { background: var(--warning); padding: 9px 16px; text-align: center; color: var(--warning-ink); font-size: .87rem; }

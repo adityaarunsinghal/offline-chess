@@ -3,12 +3,12 @@ import { gamePgn, getStats, openingMoves, replayGame } from './model.js';
 import { animateMove, stopBoardMotion } from './motion.js';
 import { renderQualitySummary, renderSelectedMoveQuality } from './quality-view.js';
 import { readPreference, savePreference } from './play-settings.js';
+import { capturedPieceFigure, pieceNames } from './pieces.js';
 
 const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 export const periodOptions = [['7', '7 days'], ['30', '30 days'], ['all', 'All time']];
 const activityPeriod = { key: 'activity-period', options: periodOptions, defaultValue: '7' };
 export const periodDays = value => value === 'all' ? null : Number(value);
-const pieceNames = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
 const resultNames = { win: 'Win', draw: 'Draw', loss: 'Loss' };
 const reasonNames = {
   checkmate: 'Checkmate', resignation: 'Resignation', stalemate: 'Stalemate',
@@ -317,7 +317,8 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
   const moveButtons = [];
   // Each of the player's moves carries a rating mark that fills in as analysis arrives.
   const ratedMoves = [];
-  const ratingIds = 'pc-replay-' + (++replayCount) + '-rating-';
+  const replayId = 'pc-replay-' + (++replayCount);
+  const ratingIds = replayId + '-rating-';
   let pair;
   moves.forEach((move, index) => {
     if (index % 2 === 0) {
@@ -326,12 +327,20 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
       notation.append(pair);
     }
     const rated = Boolean(quality) && move.color === record.playerColor;
-    const step = button('pc-move-choice', rated ? undefined : move.san, () => seek(index + 1));
+    const step = button('pc-move-choice', undefined, () => seek(index + 1));
     step.setAttribute('aria-label', turnLabel(move.color) + ', move ' + Math.floor(index / 2 + 1) + ', ' + move.san);
+    const san = element('span', 'pc-move-san', move.san);
+    const capture = capturedPieceFigure(move, pieceUrl);
+    if (capture) {
+      capture.id = replayId + '-capture-' + index;
+      san.append(capture);
+      step.setAttribute('aria-describedby', capture.id);
+    }
+    step.append(san);
     if (rated) {
       const mark = element('span', 'pc-move-rating');
-      step.append(element('span', 'pc-move-san', move.san), mark);
-      ratedMoves.push({ index, step, mark });
+      step.append(mark);
+      ratedMoves.push({ index, step, mark, capture });
     }
     moveButtons.push(step);
     pair.append(step);
@@ -343,14 +352,14 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
   });
   function updateRatings() {
     missPlies = [];
-    for (const { index, step, mark } of ratedMoves) {
+    for (const { index, step, mark, capture } of ratedMoves) {
       const category = quality.moveAt(record, index)?.category;
       const rating = Object.hasOwn(ratingDescriptions, category) ? category : 'pending';
       if (rating === 'miss') missPlies.push(index + 1);
       if (mark.dataset.rating === rating) continue;
       mark.dataset.rating = rating;
       mark.textContent = ratingLabels[rating];
-      step.setAttribute('aria-describedby', ratingIds + rating);
+      step.setAttribute('aria-describedby', (capture ? capture.id + ' ' : '') + ratingIds + rating);
     }
     setDisabledStates([nextMiss], [!missPlies.length], board);
   }

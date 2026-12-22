@@ -17,6 +17,7 @@ Open the downloaded APK and tap **Install**. If Android asks, allow installation
 ## Play and review
 
 - Tap a piece, then a highlighted square to move. **New game** remembers your opponent and side. Choose **Random** once to draw a fresh color each game.
+- When a move captures a piece, the score sheet shows that piece beside the move. Game review shows it too.
 - Choose **Classic silhouettes**, **Carved wood**, or **Art Deco** under **Game options → Piece set**. Your choice carries over to game review and future games.
 - When a game ends, tap **Play again** for another game with those choices, **Game setup** to change them, or **Review game** to step through the moves.
 - **Stats** shows your history five games per page. Use **Older** and **Newer** to browse. In Review, **Next miss** jumps to a move the local engine suggests revisiting.

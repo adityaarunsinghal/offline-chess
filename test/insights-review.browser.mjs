@@ -130,7 +130,8 @@ test('the Review score sheet marks each of your moves as its rating arrives and 
   assert.equal(await page.locator('.pc-selected-quality').textContent(), 'Best move');
   assert.deepEqual(await announced('White, move 3, Bc4'), ['White, move 3, Bc4', 'Miss']);
   assert.deepEqual(await announced('White, move 4, Ng5'), ['White, move 4, Ng5', 'Forced move']);
-  assert.deepEqual(await announced('White, move 6, Nxf7'), ['White, move 6, Nxf7', 'Best move']);
+  assert.deepEqual(await announced('White, move 6, Nxf7'), ['White, move 6, Nxf7', 'Captured black pawn Best move']);
+  assert.deepEqual(await announced('Black, move 6, Kxf7'), ['Black, move 6, Kxf7', 'Captured white knight']);
   assert.deepEqual(await announced('White, move 9, O-O'), ['White, move 9, O-O', 'Not analyzed yet']);
 
   // The five states read differently and are drawn differently, so color is never the only cue.
@@ -280,6 +281,94 @@ async function coordinateLabels() {
   }
   return found;
 }
+
+test('en passant and capture-promotion show the taken piece on the board score sheet and in the saved review', async t => {
+  const server = await preview({ logLevel: 'error', preview: { host: '127.0.0.1', port: 0 } });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true, colorScheme: 'light' });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const action = name => page.getByRole('button', { name, exact: true });
+  const moves = uciMoves('e4 Nf6 e5 d5 exd6 exd6 h4 a5 h5 a4 h6 a3 hxg7 axb2');
+  const active = { id: 'captures', playerColor: 'w', level: club, startedAt: 1, moves };
+  await page.goto(server.resolvedUrls.local[0] + '#stats');
+  await page.locator('#backup-file').setInputFiles({
+    name: 'captures.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ format: 'pocket-chess', version: 1, active, games: [] })),
+  });
+  await page.getByRole('dialog').getByRole('button', { name: 'Import backup' }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  await page.locator('#board-tab').click();
+  const liveMove = (number, side) => page.locator('#moves .move-row').nth(number - 1).locator(':scope > *').nth(side === 'White' ? 1 : 2);
+  const reviewMove = (number, side, san) => action(side + ', move ' + number + ', ' + san);
+  const captures = [
+    [3, 'White', 'exd6', 'bp', 'black pawn'], // En passant. The destination was empty.
+    [3, 'Black', 'exd6', 'wp', 'white pawn'],
+    [8, 'White', 'gxh8=Q', 'br', 'black rook'], // The victim is the rook, even as the pawn becomes a queen.
+  ];
+  async function checkPieces(findMove, set) {
+    assert.equal(await findMove(1, 'White', 'e4').locator('img.capture-piece').count(), 0);
+    for (const [number, side, san, piece, name] of captures) {
+      const move = findMove(number, side, san);
+      const icon = move.locator('img.capture-piece');
+      await icon.waitFor();
+      const filename = set === 'wood' ? piece + '.webp' : set + '/' + piece + '.svg';
+      assert.ok((await icon.getAttribute('src')).endsWith('pieces/' + filename), san + ' should show the ' + name);
+      await icon.evaluate(image => image.decode());
+      if (findMove === liveMove) {
+        assert.equal(await move.textContent(), san);
+        assert.equal(await icon.getAttribute('alt'), 'Captured ' + name);
+      }
+      const fits = await move.evaluate((cell, san) => {
+        const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+        let label = walker.nextNode();
+        while (label && label.textContent.trim() !== san) label = walker.nextNode();
+        if (!label) return false;
+        const range = document.createRange();
+        range.selectNodeContents(label);
+        const text = range.getBoundingClientRect();
+        const image = cell.querySelector('.capture-piece').getBoundingClientRect();
+        const badge = cell.querySelector('.pc-move-rating')?.getBoundingClientRect();
+        const button = cell.getBoundingClientRect();
+        const boxes = badge ? [text, image, badge] : [text, image];
+        const inside = boxes.every(box => box.width > 0 && box.height > 0 && box.left >= button.left - .5
+          && box.right <= button.right + .5 && box.top >= button.top - .5 && box.bottom <= button.bottom + .5);
+        const apart = (a, b) => a.left >= b.right - .5 || a.right <= b.left + .5 || a.top >= b.bottom - .5 || a.bottom <= b.top + .5;
+        return inside && apart(text, image) && text.top < image.bottom && image.top < text.bottom
+          && (!badge || (apart(image, badge) && apart(text, badge)));
+      }, san);
+      assert.ok(fits, side + ' ' + san + ' notation, capture icon and rating must fit together at 320 px');
+    }
+  }
+  // Play the capture-promotion from the actual board and select the new piece.
+  await page.locator('#board [data-square="g7"]').tap();
+  await page.locator('#board [data-square="h8"]').tap();
+  await action('Queen').tap();
+  await checkPieces(liveMove, 'classic');
+  await page.locator('#game-options').click();
+  await page.getByLabel('Piece set').selectOption('wood');
+  await page.locator('#close-dialog').click();
+  await checkPieces(liveMove, 'wood');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.reload();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+  await checkPieces(liveMove, 'wood');
+  await page.locator('#game-options').click();
+  await page.locator('#resign').click();
+  await action('Resign game').click();
+  await action('Review game').click();
+  await reviewMove(8, 'White', 'gxh8=Q').click();
+  assert.equal(await page.locator('.pc-replay-caption strong').textContent(), '8. gxh8=Q');
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme });
+    await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, colorScheme);
+    await checkPieces(reviewMove, 'wood');
+    assert.equal(await reviewMove(8, 'White', 'gxh8=Q').locator('.pc-move-rating').count(), 1);
+  }
+  assert.deepEqual(errors, []);
+});
 
 test('Game review in the app: ratings agree with the summary, the list fills a desktop, and narrow or landscape screens stay tidy', async t => {
   const server = await preview({ logLevel: 'error', preview: { host: '127.0.0.1', port: 0 } });

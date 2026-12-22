@@ -14,6 +14,7 @@ import { renderQualitySummary } from './quality-view.js';
 import { renderTrends } from './trends.js';
 import { animateMove, stopBoardMotion } from './motion.js';
 import { createGameEnd } from './game-end.js';
+import { capturedPieceFigure, pieceNames } from './pieces.js';
 import { choosePromotion } from './promotion.js';
 import { aboutDocuments, renderAbout, renderAboutDocument } from './about.js';
 import { createRetention } from './retention.js';
@@ -30,7 +31,6 @@ const el = id => document.getElementById(id);
 const board = el('board');
 const dialog = el('dialog');
 const dialogBody = el('dialog-body');
-const pieceNames = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
 const resultNames = { win: 'Win', loss: 'Loss', draw: 'Draw' };
 const reasons = {
   checkmate: 'Checkmate', stalemate: 'Stalemate', resignation: 'Resignation',
@@ -71,6 +71,7 @@ const squares = new Map();
 let store;
 let game;
 let position = new Chess();
+let moveHistory = [];
 let seenRevision = -1;
 let pendingBoardMove = null;
 let flipped = false;
@@ -335,7 +336,7 @@ function renderStatus({ selectionChanged = false } = {}) {
       if (botError) spoken = title + '. ' + botError;
     } else {
       title = position.isCheck() ? 'You’re in check' : 'Your move';
-      const reply = game.moves.length ? game.level.name + ' played ' + position.history().at(-1) + '.' : '';
+      const reply = moveHistory.length ? game.level.name + ' played ' + moveHistory.at(-1).san + '.' : '';
       const castles = destinations.filter(castleSide).length;
       if (selected) {
         const piece = position.get(selected);
@@ -364,22 +365,35 @@ function renderStatus({ selectionChanged = false } = {}) {
 }
 
 function renderMoves() {
-  const history = position.history();
-  el('move-count').textContent = history.length ? wordCount(Math.ceil(history.length / 2), 'move') : '';
+  const count = moveHistory.length;
+  el('move-count').textContent = count ? wordCount(Math.ceil(count / 2), 'move') : '';
   const head = '<div class="move-head"><span>#</span><span>White</span><span>Black</span></div>';
-  if (!history.length) {
+  if (!count) {
     el('moves').innerHTML = head + '<p class="empty-moves">Moves appear here as you play.</p>';
     return;
   }
   const scrollBefore = el('moves').querySelector('.move-scroll');
   const onLatest = !scrollBefore || scrollBefore.scrollTop + scrollBefore.clientHeight >= scrollBefore.scrollHeight - 4;
   const previousTop = scrollBefore?.scrollTop || 0;
-  const rows = [];
-  for (let i = 0; i < history.length; i += 2) {
-    rows.push(`<div class="move-row"><span class="number">${i / 2 + 1}.</span><span class="${i === history.length - 1 ? 'latest' : ''}">${history[i]}</span><span class="${i + 1 === history.length - 1 ? 'latest' : ''}">${history[i + 1] ?? '…'}</span></div>`);
-  }
-  el('moves').innerHTML = head + '<div class="move-scroll" tabindex="0" aria-label="Recorded moves">' + rows.join('') + '</div>';
+  el('moves').innerHTML = head + '<div class="move-scroll" tabindex="0" aria-label="Recorded moves"></div>';
   const scroller = el('moves').querySelector('.move-scroll');
+  for (let i = 0; i < count; i += 2) {
+    const row = document.createElement('div');
+    row.className = 'move-row';
+    const number = document.createElement('span');
+    number.className = 'number';
+    number.textContent = (i / 2 + 1) + '.';
+    row.append(number);
+    for (const ply of [i, i + 1]) {
+      const move = moveHistory[ply];
+      const cell = document.createElement('span');
+      cell.className = ply === count - 1 ? 'score-move latest' : 'score-move';
+      cell.textContent = move?.san ?? '…';
+      if (move?.captured) cell.append(capturedPieceFigure(move, pieceUrl));
+      row.append(cell);
+    }
+    scroller.append(row);
+  }
   scroller.scrollTop = onLatest ? scroller.scrollHeight : previousTop;
 }
 
@@ -398,6 +412,7 @@ function refreshBoard() {
     stopBoardMotion(board);
   }
   position = game ? replayGame(game) : new Chess();
+  moveHistory = position.history({ verbose: true });
   seenRevision = store.state.revision;
   setSelection(null);
   if (previousId !== game?.id || previousColor !== game?.playerColor || !squares.size) {
@@ -633,6 +648,7 @@ function gameOptions() {
     rememberChoice(pieceSet, pieceStyle);
     drawBoard();
     renderSeats();
+    renderMoves();
   };
   el('flip-board').onclick = () => {
     flipped = !flipped;
