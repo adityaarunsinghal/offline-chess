@@ -6,7 +6,7 @@ Play
 • Rings mark the squares your king can castle to, and a pawn chooses its new piece on the board
 • Undo your last move together with the bot's reply
 • Adjustable bot reply time and piece animation speed
-• Two piece sets, in a light or a dark theme
+• Classic silhouettes, Carved wood and Art Deco pieces in light and dark themes
 • Close the app at any moment and come back to the same position
 
 Improve
