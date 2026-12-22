@@ -17,12 +17,14 @@ test('live Undo works before or after a reply and the new position survives relo
   const square = name => page.locator('#board [data-square="' + name + '"]');
   await square('e2').waitFor();
   assert.equal(await undo.isDisabled(), true);
+  assert.equal(await undo.getAttribute('title'), 'Take back your last move and any reply.');
   await square('e2').tap();
   await square('e4').tap();
   await waitForHalfMoves(page, 2);
   assert.equal(await page.locator('#move-count').textContent(), '1 move');
   await undo.tap();
   await square('e2').locator('img').waitFor();
+  assert.equal(await page.locator('#notice').textContent(), 'Your move and the reply were taken back.');
   assert.equal(await square('e4').locator('img').count(), 0);
   assert.equal(await page.locator('#move-count').textContent(), '');
   assert.equal(await undo.isDisabled(), true);
@@ -36,6 +38,7 @@ test('live Undo works before or after a reply and the new position survives relo
   await waitForHalfMoves(page, 1);
   await undo.tap();
   await square('d2').locator('img').waitFor();
+  assert.equal(await page.locator('#notice').textContent(), 'Your move was taken back.');
   await page.waitForTimeout(1200);
   assert.equal(await page.locator('#move-count').textContent(), '');
   assert.equal(await page.locator('#match-title').textContent(), 'Your move');

@@ -1,7 +1,7 @@
 import { Chess } from 'chess.js';
 import { getBotMove, cancelBotMove } from './engine.js';
 import { LEVELS, getLevel } from './levels.js';
-import { openGameStore, getStats, isSummary, lastPlayerMoveIndex, replayGame, prepareBackup, MAX_BACKUP_BYTES } from './model.js';
+import { openGameStore, getStats, isSummary, lastPlayerMoveIndex, replayGame, prepareBackup, MAX_BACKUP_BYTES, PLACEMENT_GAMES } from './model.js';
 import { watchInstallation, promptInstall, prepareOffline } from './install.js';
 import {
   appearance, boardOrientation, botMoveDelay, moveAnimation, newGameChoices, nextGameOptions,
@@ -314,11 +314,11 @@ function renderKicker(parts) {
   }));
 }
 
-function renderStatus() {
+function renderStatus({ selectionChanged = false } = {}) {
   if (!store) return;
   const turn = position.turn();
   let kicker = [];
-  let title, guidance, spoken;
+  let title, guidance, spoken, selectionAnnouncement;
   if (!game) {
     title = 'Start a game';
     guidance = 'Choose an opponent and a side to play.';
@@ -337,11 +337,16 @@ function renderStatus() {
       title = position.isCheck() ? 'You’re in check' : 'Your move';
       const reply = game.moves.length ? game.level.name + ' played ' + position.history().at(-1) + '.' : '';
       const castles = destinations.filter(castleSide).length;
-      if (selected) guidance = destinations.length
-        ? 'Choose a highlighted square for your ' + pieceNames[position.get(selected).type] + '.'
-          + (castles > 1 ? ' The ringed squares castle.' : castles ? ' The ringed square castles.' : '')
-        : 'This piece has no legal moves. Choose another.';
-      else if (position.isCheck()) guidance = 'Move the king, block the check, or capture the attacker.';
+      if (selected) {
+        const piece = position.get(selected);
+        if (destinations.length) {
+          guidance = 'Choose a highlighted square for your ' + pieceNames[piece.type] + '.'
+            + (castles > 1 ? ' The ringed squares castle.' : castles ? ' The ringed square castles.' : '');
+        } else {
+          guidance = 'This piece has no legal moves. Choose another.';
+          selectionAnnouncement = `${colorName(piece.color)} ${pieceNames[piece.type]} on ${selected} has no legal moves. Choose another piece.`;
+        }
+      } else if (position.isCheck()) guidance = 'Move the king, block the check, or capture the attacker.';
       else guidance = reply || 'Tap a piece, then tap a highlighted square.';
       // Say the reply and whose turn it is together, once, whatever the guidance line shows.
       if (reply) spoken = reply + ' ' + title + '.';
@@ -352,7 +357,10 @@ function renderStatus() {
   el('match-guidance').textContent = guidance;
   el('retry-bot').hidden = !botError;
   const announcer = el('match-announcer');
-  if (announcer.textContent !== (spoken ?? title)) announcer.textContent = spoken ?? title;
+  const turnAnnouncement = spoken ?? title;
+  // Clearing a blocked selection clears its message without repeating the last reply.
+  const announcement = selectionAnnouncement ?? (selectionChanged && announcer.textContent !== turnAnnouncement ? '' : turnAnnouncement);
+  if (announcer.textContent !== announcement) announcer.textContent = announcement;
 }
 
 function renderMoves() {
@@ -458,14 +466,18 @@ function updateUndoControl() {
 }
 
 async function undoTurn() {
-  if (saving || dialog.open || lastPlayerMoveIndex(store?.state.active) < 0) return;
+  const before = store?.state;
+  const playerMove = lastPlayerMoveIndex(before?.active);
+  if (saving || dialog.open || playerMove < 0) return;
   saving = true;
   updateUndoControl();
   cancelSearch();
   clearViewMotion();
   try {
-    await store.undoTurn();
-    showNotice('Move taken back.');
+    const after = await store.undoTurn();
+    // Undo also accepts a reply that committed between the tap and the transaction.
+    const tookBackReply = before.active.moves.length > playerMove + 1 || after.revision === before.revision + 2;
+    showNotice(tookBackReply ? 'Your move and the reply were taken back.' : 'Your move was taken back.');
   } catch (error) {
     showNotice(error.message);
   } finally {
@@ -513,7 +525,7 @@ function chooseSquare(square) {
   const ownPiece = position.get(square)?.color === game.playerColor;
   setSelection(ownPiece && square !== selected ? square : null);
   drawBoard();
-  renderStatus();
+  renderStatus({ selectionChanged: true });
 }
 
 board.onclick = event => {
@@ -522,7 +534,7 @@ board.onclick = event => {
 };
 board.onkeydown = event => {
   const deltas = { ArrowLeft:-1, ArrowRight:1, ArrowUp:-8, ArrowDown:8 };
-  if (event.key === 'Escape') { setSelection(null); drawBoard(); renderStatus(); return; }
+  if (event.key === 'Escape') { setSelection(null); drawBoard(); renderStatus({ selectionChanged: true }); return; }
   if (!(event.key in deltas)) return;
   event.preventDefault();
   const cells = [...board.children];
@@ -652,7 +664,7 @@ function openSettings(returnTo) {
     return `<div class="timing-field"><label class="field-label" for="${setting.key}">${setting.label}</label>
       <select id="${setting.key}">${options}</select></div>`;
   }).join('');
-  openDialog('Settings', 'app', `<div class="timing-settings">${fields}</div><div id="install-controls"></div>`);
+  openDialog('Settings', 'app', `<div class="timing-settings">${fields}</div>`);
   for (const setting of settings) {
     const control = el(setting.key);
     control.value = readPreference(setting);
@@ -661,8 +673,13 @@ function openSettings(returnTo) {
       if (setting === appearance) applyAppearance();
     };
   }
-  installControls();
-  el('install-controls').before(retention.settingsBlock());
+  dialogBody.append(retention.settingsBlock());
+  if (!installation.native) {
+    const slot = document.createElement('div');
+    slot.id = 'install-controls';
+    dialogBody.append(slot);
+    installControls();
+  }
   dialogBody.append(renderAbout(openAboutDocument));
   if (returnTo) dialogBody.querySelector('[data-about="' + returnTo + '"]')?.focus();
 }
@@ -680,7 +697,8 @@ function installControls() {
   if (!slot) return;
   const status = offlineReady ? 'Ready offline' : error ? 'Offline setup interrupted' : 'Preparing offline…';
   const guidance = error || (!standalone && !canInstall ? 'To install Offline Chess, look in your browser’s menu for Install app or Add to Home screen. Not every browser offers it.' : standalone ? 'Offline Chess is installed on this device.' : 'Install Offline Chess for quick access from your home screen.');
-  slot.innerHTML = `<h3>${status}</h3><p class="field-note">${escapeHtml(guidance)}</p><div class="backup-actions">
+  const setupNote = !offlineReady && !error ? '<p class="field-note">Stay connected until this says Ready offline.</p>' : '';
+  slot.innerHTML = `<h3>${status}</h3>${setupNote}<p class="field-note">${escapeHtml(guidance)}</p><div class="backup-actions">
     ${error ? '<button id="retry-offline" class="button">Retry offline setup</button>' : ''}
     ${!standalone && canInstall ? '<button id="install-app" class="button primary">Install app</button>' : ''}</div>`;
   if (el('retry-offline')) el('retry-offline').onclick = prepareOffline;
@@ -729,7 +747,7 @@ function renderStats() {
   }
   const pager = pageCount > 1 ? `<div class="archive-pager"><button class="button small" id="prev-history" ${archivePage ? '' : 'disabled'}>Newer</button><span>${archivePage + 1} / ${pageCount}</span><button class="button small" id="next-history" ${archivePage + 1 < pageCount ? '' : 'disabled'}>Older</button></div>` : '';
   el('stats').innerHTML = `<div class="stats-header"><h1>Your record</h1><button class="button small" id="activity">${icon('trend')} Activity</button></div>
-    <div class="stats-top"><div class="rating-card"><div class="kicker">Practice rating</div><div class="rating-value">${stats.rating}</div><p>${stats.provisional ? 'Provisional · ' + wordCount(stats.placementGamesRemaining,'game') + ' to establish' : 'Established on this device'}</p></div>
+    <div class="stats-top"><div class="rating-card"><div class="kicker">Practice rating</div><div class="rating-value">${stats.rating}</div><p>${stats.provisional ? 'Provisional · ' + wordCount(stats.placementGamesRemaining, 'placement game') + ' left' : 'Established after ' + wordCount(PLACEMENT_GAMES, 'game')}</p></div>
     <div class="summary-card"><div class="stats-numbers">${countCards}</div></div></div>
     <div class="stats-columns"><div><section class="stats-card"><div class="section-head"><h2>Rating history</h2><button class="button small" id="open-trends">${icon('trend')} Trends</button></div>${ratingChart(stats)}</section>
     <section class="stats-card" id="stats-quality"></section>
@@ -860,8 +878,18 @@ el('backup-file').onchange = async event => {
     const active = backup.active ? ' and one unfinished game' : '';
     const withoutMoves = backup.games.filter(isSummary).length;
     const summaries = withoutMoves ? ' (' + withoutMoves + ' saved without moves)' : '';
-    const current = wordCount(store.state.games.length,'finished game') + (store.state.active ? ' and your current game' : '');
-    confirmation('Replace device record?', 'This file contains ' + wordCount(backup.games.length,'finished game') + summaries + active + '. Importing it replaces ' + current + ' on this device.', 'Import backup', async () => {
+    let copy = 'This file contains ' + wordCount(backup.games.length,'finished game') + summaries + active + '.';
+    const { games, active: currentGame } = store.state;
+    if (games.length || currentGame) {
+      if (games.length) {
+        const current = wordCount(games.length,'finished game') + (currentGame ? ' and your current game' : '');
+        copy += ' Importing it replaces ' + current + ' on this device.';
+      } else {
+        copy += ' Importing it replaces your current game.';
+      }
+      copy += ' Your practice rating will be recalculated from the imported games. To keep your current games, cancel and export a backup first.';
+    }
+    confirmation('Replace device record?', copy, 'Import backup', async () => {
       await store.replaceBackup(backup, revision);
       archivePage = 0; renderStats();
       showNotice('Backup imported.');

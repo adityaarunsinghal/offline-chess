@@ -47,7 +47,7 @@ export function renderAbout(onOpen) {
   // Only the APK from GitHub can check for updates; the Google Play build has no network access.
   const updates = renderUpdates();
   const privacy = element('p', 'field-note', !native
-    ? 'Your games stay on this device. The app sends nothing over the network.'
+    ? 'Your games stay in this browser. The site hosting the app may log requests for its files.'
     : canCheckForUpdates()
       ? 'Your games stay on this device. Only Check for updates goes online, to ask GitHub for the newest version.'
       : 'Your games stay on this device. The app has no network access.');

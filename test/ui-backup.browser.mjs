@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { chromium } from '@playwright/test';
 import { createServer } from 'vite';
+import { waitForHalfMoves } from './support.mjs';
 
 test('a valid backup can immediately follow a corrupt file and round-trip through the device record', async t => {
   const cache = await mkdtemp(path.join(tmpdir(), 'offline-chess-backup-'));
@@ -17,7 +18,8 @@ test('a valid backup can immediately follow a corrupt file and round-trip throug
   t.after(() => server.close());
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 320, height: 568 }, hasTouch: true, isMobile: true });
+  const context = await browser.newContext({ viewport: { width: 320, height: 568 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
   await page.goto(server.resolvedUrls.local[0] + '#stats');
   await page.getByRole('heading', { name: 'Your record' }).waitFor();
   await page.locator('#backup-file').setInputFiles({
@@ -49,6 +51,9 @@ test('a valid backup can immediately follow a corrupt file and round-trip throug
   }, JSON.stringify(backup));
 
   await page.getByRole('heading', { name: 'Replace device record?' }).waitFor({ timeout: 4000 });
+  const copy = page.locator('#dialog-body .dialog-copy').first();
+  const advice = ' Your practice rating will be recalculated from the imported games. To keep your current games, cancel and export a backup first.';
+  assert.equal(await copy.textContent(), 'This file contains 1 finished game and one unfinished game. Importing it replaces your current game.' + advice);
   await page.getByRole('dialog').getByRole('button', { name: 'Import backup' }).tap();
   await page.getByText('Loss vs Casual', { exact: true }).waitFor();
   const downloadEvent = page.waitForEvent('download');
@@ -57,12 +62,38 @@ test('a valid backup can immediately follow a corrupt file and round-trip throug
   assert.deepEqual(JSON.parse(await readFile(await download.path(), 'utf8')), backup);
 
   const empty = { format: 'pocket-chess', version: 1, games: [], active: null };
-  await page.locator('#backup-file').setInputFiles({
+  const chooseEmpty = () => page.locator('#backup-file').setInputFiles({
     name: 'empty.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(empty)),
   });
+  await chooseEmpty();
+  await page.getByRole('heading', { name: 'Replace device record?' }).waitFor();
+  assert.equal(await copy.textContent(), 'This file contains 0 finished games. Importing it replaces 1 finished game and your current game on this device.' + advice);
+  const other = await context.newPage();
+  await other.goto(server.resolvedUrls.local[0] + '#board');
+  await other.locator('[data-square="g1"]').click();
+  await other.locator('[data-square="f3"]').click();
+  await waitForHalfMoves(other, 4);
+  await page.getByRole('dialog').getByRole('button', { name: 'Import backup' }).tap();
+  const conflict = page.getByRole('alert').filter({ hasText: 'Your games changed' });
+  await conflict.waitFor();
+  assert.equal(await conflict.textContent(), 'Your games changed after you chose this file. Nothing was imported. Cancel, then choose the file again.');
+  await page.getByRole('button', { name: 'Cancel' }).tap();
+  await waitForHalfMoves(other, 4);
+
+  await other.locator('#game-options').click();
+  await other.locator('#resign').click();
+  await other.getByRole('dialog').getByRole('button', { name: 'Resign game' }).click();
+  await other.locator('dialog[data-kind="game-end"][open]').waitFor();
+  await page.getByText('2 games', { exact: true }).waitFor();
+  await chooseEmpty();
+  await page.getByRole('heading', { name: 'Replace device record?' }).waitFor();
+  assert.equal(await copy.textContent(), 'This file contains 0 finished games. Importing it replaces 2 finished games on this device.' + advice);
   await page.getByRole('dialog').getByRole('button', { name: 'Import backup' }).tap();
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
   await page.getByRole('link', { name: 'Board', exact: true }).tap();
   await page.reload();
   await page.getByRole('heading', { name: 'Start a game' }).waitFor();
+  await chooseEmpty();
+  await page.getByRole('heading', { name: 'Replace device record?' }).waitFor();
+  assert.equal(await copy.textContent(), 'This file contains 0 finished games.');
 });

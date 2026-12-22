@@ -28,6 +28,16 @@ test('Settings shows the version, privacy terms, license and source, and opens e
   const requests = [];
   page.on('request', request => requests.push(new URL(request.url())));
   const origin = server.resolvedUrls.local[0];
+  // Hold the first registration until Settings is open so both setup states are visible.
+  await page.addInitScript(() => {
+    if (navigator.serviceWorker.controller) return;
+    const register = navigator.serviceWorker.register.bind(navigator.serviceWorker);
+    const gate = new Promise(resolve => { window.continueOfflineSetup = resolve; });
+    navigator.serviceWorker.register = async (...args) => {
+      await gate;
+      return register(...args);
+    };
+  });
   await page.goto(origin);
   await page.locator('#board [data-square="e2"]').waitFor();
   assert.match(await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content'), /default-src 'self'/);
@@ -53,7 +63,7 @@ test('Settings shows the version, privacy terms, license and source, and opens e
     assert.equal(await about.locator('.about-name').textContent(), 'Offline Chess Version ' + version);
     const lines = await about.locator('.field-note').allTextContents();
     assert.deepEqual(lines, [
-      'Your games stay on this device. The app sends nothing over the network.',
+      'Your games stay in this browser. The site hosting the app may log requests for its files.',
       'Free software under the GNU GPL, version 3 or later.',
       'Source code: github.com/adityaarunsinghal/offline-chess',
     ]);
@@ -111,7 +121,12 @@ test('Settings shows the version, privacy terms, license and source, and opens e
   }
 
   await checkAbout();
+  const connectionNote = page.getByText('Stay connected until this says Ready offline.', { exact: true });
+  await page.getByRole('heading', { name: 'Preparing offline…' }).waitFor();
+  assert.equal(await connectionNote.isVisible(), true);
+  await page.evaluate(() => window.continueOfflineSetup());
   await page.getByText('Ready offline', { exact: true }).waitFor();
+  assert.equal(await connectionNote.count(), 0);
   await page.locator('#close-dialog').tap();
   await page.getByRole('button', { name: 'Settings', exact: true }).tap();
   await checkTexts();
@@ -139,6 +154,8 @@ test('a text that cannot be read says so and can be tried again', async t => {
   await page.locator('#board [data-square="e2"]').waitFor();
   await page.route('**/licenses/privacy.txt', route => route.fulfill({ status: 404, body: 'Not Found' }));
   await page.locator('#app-menu').click();
+  await page.getByRole('heading', { name: 'Offline setup interrupted' }).waitFor();
+  assert.equal(await page.getByText('Stay connected until this says Ready offline.', { exact: true }).count(), 0);
   await page.getByRole('button', { name: 'Privacy policy' }).click();
   await page.getByRole('status').filter({ hasText: 'could not be opened' }).waitFor();
   assert.equal(await page.locator('.about-text').isHidden(), true);

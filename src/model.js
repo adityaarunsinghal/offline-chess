@@ -509,9 +509,8 @@ function transact(db, cached, modify) {
   });
 }
 
-function requireRevision(current, expected) {
-  requireValue(current.revision === expected,
-    'The position changed since you opened it. Check the current board and try again.');
+function requireRevision(current, expected, message = 'The position changed since you opened it. Check the current board and try again.') {
+  requireValue(current.revision === expected, message);
 }
 
 function activeAt(current, id, ply, revision) {
@@ -735,7 +734,7 @@ export async function openGameStore(options = {}) {
     async replaceBackup(source, revision = state.revision) {
       const backup = preparedBackups.has(source) ? source : await prepareBackup(source);
       return change(current => {
-        requireRevision(current, revision);
+        requireRevision(current, revision, 'Your games changed after you chose this file. Nothing was imported. Cancel, then choose the file again.');
         return { active: backup.active, replaceGames: backup.games };
       });
     },

@@ -84,6 +84,7 @@ test('Check for updates follows every state the Android updater reports and keep
   const calls = () => page.evaluate(() => window.updateCalls);
 
   const about = await openSettings(page);
+  assert.equal(await page.locator('#install-controls').count(), 0);
   const main = about.locator('[data-updates="main"]');
   const notes = about.locator('[data-updates="notes"]');
   assert.equal(await about.locator(':scope > .field-note').first().textContent(),
@@ -124,12 +125,14 @@ test('Check for updates follows every state the Android updater reports and keep
       { status: 'Could not reach GitHub. Check your internet connection and try again.', button: 'Try again', enabled: true, primary: false, notes: false }],
     [{ state: 'failed', during: 'check', reason: 'server' },
       { status: 'GitHub did not answer as expected. Try again later.', button: 'Try again', enabled: true, primary: false, notes: false }],
+    [{ state: 'failed', during: 'check', reason: 'install' },
+      { status: 'Could not check for updates. Try again later.', button: 'Try again', enabled: true, primary: false, notes: false }],
     [{ state: 'failed', during: 'install', reason: 'mismatch' },
       { status: 'The download did not match the published release, so nothing was installed.', button: 'Try again', enabled: true, primary: false, notes: false }],
     [{ state: 'failed', during: 'install', reason: 'storage' },
       { status: 'There is not enough free space on this device for the update.', button: 'Try again', enabled: true, primary: false, notes: false }],
     [{ state: 'failed', during: 'install', reason: 'something new' },
-      { status: 'Android did not install the update.', button: 'Try again', enabled: true, primary: false, notes: false }],
+      { status: 'The update could not be installed.', button: 'Try again', enabled: true, primary: false, notes: false }],
     [{ state: 'installed', version: '1.5.1' },
       { status: 'Version 1.5.1 is installed.', button: 'Check for updates', enabled: true, primary: false, notes: false }],
     [null, { status: '', button: 'Check for updates', enabled: true, primary: false, notes: false }],
@@ -208,7 +211,7 @@ test('the browser edition and an Android build without the updater show no Check
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const cases = [
-    ['browser', null, 'Your games stay on this device. The app sends nothing over the network.'],
+    ['browser', null, 'Your games stay in this browser. The site hosting the app may log requests for its files.'],
     ['Android without the updater', { updater: false }, 'Your games stay on this device. The app has no network access.'],
   ];
   for (const [where, shell, privacy] of cases) {
@@ -218,6 +221,7 @@ test('the browser edition and an Android build without the updater show no Check
     await page.goto(origin);
     await page.locator('#board [data-square="e2"]').waitFor();
     const about = await openSettings(page);
+    assert.equal(await page.locator('#install-controls').count(), shell ? 0 : 1, where);
     assert.equal(await about.locator('.updates').count(), 0, where);
     assert.equal(await page.getByRole('button', { name: 'Check for updates' }).count(), 0, where);
     assert.equal(await about.locator(':scope > .field-note').first().textContent(), privacy, where);

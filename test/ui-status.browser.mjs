@@ -63,20 +63,33 @@ test('the bot’s reply is announced once together with the turn, and nothing el
   });
   assert.equal(await page.locator('#match-announcer').textContent(), 'Your move');
 
+  await square(page, 'c1').click();
+  assert.equal(await page.locator('#match-guidance').textContent(), 'This piece has no legal moves. Choose another.');
+  const bishop = 'White bishop on c1 has no legal moves. Choose another piece.';
+  assert.equal(await page.locator('#match-announcer').textContent(), bishop);
+  await square(page, 'c1').press('Escape');
+  await square(page, 'c1').press('Enter');
+  assert.deepEqual(await page.evaluate(() => window.announced.filter(Boolean)), [bishop, bishop]);
+
   await square(page, 'e2').click();
   await square(page, 'e4').click();
   await waitForHalfMoves(page, 2);
   const reply = await page.locator('#moves .move-row span').nth(2).textContent();
-  assert.deepEqual(await page.evaluate(() => window.announced), ['Opponent to move', `Beginner played ${reply}. Your move.`]);
+  const turns = [bishop, bishop, 'Opponent to move', `Beginner played ${reply}. Your move.`];
+  assert.deepEqual(await page.evaluate(() => window.announced.filter(Boolean)), turns);
   assert.equal(await page.locator('#match-guidance').textContent(), `Beginner played ${reply}.`);
   assert.equal(await page.locator('#match-title').textContent(), 'Your move');
 
-  // Choosing a piece changes the hint on screen and is not announced again.
+  // Switching to a movable piece and clearing it do not replay the opponent's move.
   await square(page, 'a1').click();
   await page.locator('#match-guidance').filter({ hasText: 'no legal moves' }).waitFor();
+  const rook = 'White rook on a1 has no legal moves. Choose another piece.';
+  assert.equal(await page.locator('#match-announcer').textContent(), rook);
   await square(page, 'g1').click();
   await page.locator('#match-guidance').filter({ hasText: 'your knight' }).waitFor();
-  assert.equal((await page.evaluate(() => window.announced)).length, 2);
+  await square(page, 'g1').press('Escape');
+  assert.equal(await page.locator('#match-guidance').textContent(), `Beginner played ${reply}.`);
+  assert.deepEqual(await page.evaluate(() => window.announced.filter(Boolean)), [...turns, rook]);
 
   // A checking reply is spoken with the check, even though the hint explains how to answer it.
   await importBackup(page, { active: { id: 'check', playerColor: 'w', level: beginner, moves: ['e2e4', 'e7e5', 'd2d3', 'f8b4'], startedAt: 1 } });
@@ -84,6 +97,11 @@ test('the bot’s reply is announced once together with the turn, and nothing el
   await page.getByRole('heading', { name: 'You’re in check' }).waitFor();
   assert.equal(await page.locator('#match-announcer').textContent(), 'Beginner played Bb4+. You’re in check.');
   assert.equal(await page.locator('#match-guidance').textContent(), 'Move the king, block the check, or capture the attacker.');
+
+  await importBackup(page, { active: { id: 'black', playerColor: 'b', level: beginner, moves: ['e2e4'], startedAt: 1 } });
+  await page.locator('#board-tab').click();
+  await square(page, 'c8').click();
+  assert.equal(await page.locator('#match-announcer').textContent(), 'Black bishop on c8 has no legal moves. Choose another piece.');
 });
 
 test('the shell uses plain words, one minus sign, and install guidance that fits any browser', async t => {
@@ -99,7 +117,7 @@ test('the shell uses plain words, one minus sign, and install guidance that fits
   assert.doesNotMatch(await page.locator('#play').innerText(), /\bpl(y|ies)\b/i);
 
   await page.locator('#app-menu').click();
-  const guidance = await page.locator('#install-controls .field-note').textContent();
+  const guidance = await page.locator('#install-controls .field-note').filter({ hasText: 'browser’s menu' }).textContent();
   assert.match(guidance, /browser’s menu/);
   assert.doesNotMatch(guidance, /Android|Chrome/);
   await page.locator('#close-dialog').click();

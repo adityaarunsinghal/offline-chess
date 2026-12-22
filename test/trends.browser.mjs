@@ -204,10 +204,13 @@ test('game numbers distinguish same-day games, preserve filtered positions, and 
   await clickAtFraction(6.5 / 60);
   assert.equal(await label.textContent(), 'Game 7');
   assert.equal(await value.textContent(), '1 game');
+  assert.equal(await page.locator('.pc-trend-reading-note').textContent(), '1 matching game');
   await plot.press('ArrowRight');
   assert.equal(await label.textContent(), 'Game 8');
   assert.equal(await value.textContent(), '—');
   assert.match(await plot.getAttribute('aria-valuetext'), /No matching games/);
+  await page.getByLabel('Statistic', { exact: true }).selectOption('rating');
+  assert.match(await page.locator('.pc-trend-definition').textContent(), /Game filters do not apply\./);
   await page.getByLabel('Statistic', { exact: true }).selectOption('wins');
   await plot.press('ArrowLeft');
   assert.equal(await label.textContent(), 'Game 7');

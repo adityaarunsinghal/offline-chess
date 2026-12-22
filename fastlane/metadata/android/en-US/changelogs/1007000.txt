@@ -1,3 +1,3 @@
-• Choose Art Deco under Game options → Piece set to play with flat, geometric pieces.
-• Carved wood now shows the pieces from a different angle so their shapes are easier to tell apart.
-• The set you choose appears on the board, in game review and when you promote a pawn. The app remembers your choice for the next game.
+• Choose flat Art Deco pieces or try the new side view of Carved wood. Your set carries over to game review and promotion.
+• Backup import explains which games it replaces and how to retry if your games change. Saved games explains when old move lists are removed and how to keep them.
+• Undo tells you whether it also took back the bot’s reply. Screen readers announce when the piece you select has no legal moves.

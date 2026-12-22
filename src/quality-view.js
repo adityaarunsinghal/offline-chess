@@ -28,7 +28,7 @@ function coverageText(summary, record) {
   const notes = [];
   if (pending) {
     if (status === 'loading') notes.push('Loading saved analysis');
-    else if (status === 'running') notes.push('Analyzing on this device');
+    else if (status === 'running') notes.push('Analyzing while Stats is open');
     else if (status === 'paused') notes.push('Analysis paused');
     notes.push(pending + ' pending');
   }

@@ -342,7 +342,7 @@ function svgNode(tag, attrs) {
   return node;
 }
 
-function drawGraph(chart, trend, initialIndex, onSelect) {
+function drawGraph(chart, trend, initialIndex, filtered, onSelect) {
   const { buckets, metric } = trend;
   const byGame = trend.axis === 'game';
   const gameSpan = trend.last - trend.first + 1;
@@ -422,8 +422,9 @@ function drawGraph(chart, trend, initialIndex, onSelect) {
     value.textContent = formatValue(bucket.value, metric);
     note.textContent = qualityMetrics.has(metric) && bucket.moves
       ? count(bucket.analyzed, 'move') + ' analyzed of ' + numbers.format(bucket.moves)
-      : count(bucket.games, 'completed game');
-    if (bucket.value === null) note.textContent = byGame && !bucket.games ? 'No matching games' : unknownReason(metric, bucket);
+      : count(bucket.games, filtered ? 'matching game' : 'completed game');
+    if (bucket.value === null) note.textContent = unknownReason(metric, bucket);
+    if (filtered && !bucket.games) note.textContent = 'No matching games';
     plot.setAttribute('aria-valuenow', String(byGame ? bucket.end : active + 1));
     plot.setAttribute('aria-valuetext', date.textContent + ', ' + value.textContent + ', ' + note.textContent);
     cursor.style.left = x(active) + '%';
@@ -565,7 +566,7 @@ export function renderTrends(container, state, qualityStore) {
       bestStreak: 'Your longest run of consecutive wins up to each game.',
     };
     definition.textContent = (byGame && gameDefinition[metric]) || metrics[metric][1];
-    if (allRecord && activeFilters) definition.textContent += ' Includes all opponents, colors and openings.';
+    if (allRecord && activeFilters) definition.textContent += ' Game filters do not apply.';
     if (!entries.length || (!trend.games && !allRecord) || trend.buckets.every(point => point.value === null)) {
       const noMatches = !trend.games;
       const title = !entries.length ? 'No completed games yet' : noMatches ? 'No games in this selection'
@@ -582,7 +583,7 @@ export function renderTrends(container, state, qualityStore) {
     if (index < 0) index = trend.buckets.findLastIndex(b => b.games);
     if (index < 0) index = trend.buckets.length - 1;
     const focusLabel = chart.contains(document.activeElement) ? document.activeElement.getAttribute('aria-label') : null;
-    drawGraph(chart, trend, index, position => { selectedPosition = position; });
+    drawGraph(chart, trend, index, !allRecord && activeFilters > 0, position => { selectedPosition = position; });
     if (focusLabel) {
       // A redraw can leave the stepper that had focus disabled. Keep focus in the chart.
       const target = [...chart.querySelectorAll('[aria-label]')].find(node => node.getAttribute('aria-label') === focusLabel);

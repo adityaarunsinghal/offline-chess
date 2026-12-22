@@ -155,7 +155,9 @@ test('round-trips archive and active game; rejects corrupt backups without touch
   }
   await assert.rejects(store.replaceBackup('broken'), /This is not an Offline Chess backup\./);
   await store.playMove(store.state.active.id, 1, 'e7e5');
-  await assert.rejects(store.replaceBackup(text, revision), /position changed/);
+  await assert.rejects(store.replaceBackup(text, revision), {
+    message: 'Your games changed after you chose this file. Nothing was imported. Cancel, then choose the file again.',
+  });
   assert.deepEqual(store.state.active.moves, ['e2e4', 'e7e5']);
 });
 

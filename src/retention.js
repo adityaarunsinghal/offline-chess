@@ -193,7 +193,7 @@ export function createRetention({ dialog, dialogBody, getStore, quality, openDia
     status.setAttribute('role', 'status');
     const controls = [
       button('button', 'Export a backup first', () => exportBackup(text => { status.textContent = text; })),
-      button('button', 'Keep all games', keepAll),
+      button('button', 'Set limit to All games', keepAll),
       button('button primary', '', apply),
     ];
     const actions = element('div', 'retention-actions');
@@ -268,7 +268,7 @@ export function createRetention({ dialog, dialogBody, getStore, quality, openDia
 
   function keepAll() {
     save('all');
-    finish('All games keep their moves.');
+    finish('Limit set to All games. No moves were removed.');
   }
 
   async function apply() {
@@ -343,7 +343,8 @@ export function createRetention({ dialog, dialogBody, getStore, quality, openDia
     const size = element('p', 'field-note saved-games-size');
     size.id = 'saved-games-size';
     const explanation = element('p', 'field-note',
-      'Older games keep their result, rating and review totals, but can no longer be replayed or exported as PGN.');
+      'Once you reach the limit, finishing another game removes the oldest saved move list. Its result, rating and review totals stay. '
+      + 'To keep the moves for replay or PGN export, back them up first.');
     explanation.id = 'saved-games-explanation';
     select.setAttribute('aria-describedby', size.id + ' ' + explanation.id);
     const pending = element('div', 'saved-games-pending');

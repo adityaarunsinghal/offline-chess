@@ -107,7 +107,8 @@ test('a new install is never asked anything, and Settings shows the limit, the s
     'Newest 250 games', 'Newest 500 games', 'Newest 1,000 games', 'All games']);
   assert.equal(await sizeLine(page).textContent(), 'No finished games saved yet.');
   assert.equal(await block.locator('#saved-games-explanation').textContent(),
-    'Older games keep their result, rating and review totals, but can no longer be replayed or exported as PGN.');
+    'Once you reach the limit, finishing another game removes the oldest saved move list. Its result, rating and review totals stay. '
+      + 'To keep the moves for replay or PGN export, back them up first.');
   assert.equal(await select.getAttribute('aria-describedby'), 'saved-games-size saved-games-explanation');
   assert.equal(await block.locator('.saved-games-pending').isVisible(), false);
 
@@ -254,7 +255,7 @@ test('after an update, a record over the limit waits for an answer through reloa
     '3 of them are not fully analyzed yet. To keep their review totals, close this and let Stats finish its analysis first.',
   ]);
   assert.deepEqual(await question(page).getByRole('button').allTextContents(),
-    ['Export a backup first', 'Keep all games', 'Remove moves from 3 games']);
+    ['Export a backup first', 'Set limit to All games', 'Remove moves from 3 games']);
   // The choice that changes nothing has the focus, so Enter cannot remove moves by accident.
   assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Export a backup first');
   await choicesOnScreen(page);
@@ -328,7 +329,7 @@ test('after an update, a record over the limit waits for an answer through reloa
   assert.equal(await page.locator('dialog[open]').count(), 0);
 });
 
-test('an imported backup over the limit is kept whole until the player chooses, and Keep all games sets the limit to All', async t => {
+test('an imported backup over the limit is kept whole when the player sets the limit to All games', async t => {
   const { url, context } = await app(t);
   const page = await context.newPage();
   await openWithLimit(page, url, '25');
@@ -346,9 +347,9 @@ test('an imported backup over the limit is kept whole until the player chooses, 
   await question(page).waitFor();
   assert.deepEqual(await stored(page), games);
 
-  await question(page).getByRole('button', { name: 'Keep all games' }).click();
+  await question(page).getByRole('button', { name: 'Set limit to All games' }).click();
   await dialogClosed(page);
-  await noticed(page, 'All games keep their moves.');
+  await noticed(page, 'Limit set to All games. No moves were removed.');
   assert.equal(await limit(page), 'all');
   assert.deepEqual(await stored(page), games);
   await openSettings(page);

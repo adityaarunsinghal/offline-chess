@@ -2,6 +2,7 @@
 const native = Boolean(window.PocketChessAndroid);
 const manifestMode = window.matchMedia('(display-mode: standalone)');
 const status = {
+  native,
   standalone: native || manifestMode.matches,
   offlineReady: native,
   canInstall: false,

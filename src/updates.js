@@ -37,7 +37,6 @@ const failures = {
   mismatch: 'The download did not match the published release, so nothing was installed.',
   storage: 'There is not enough free space on this device for the update.',
   settings: 'Android’s setting for installing apps could not be opened.',
-  install: 'Android did not install the update.',
 };
 
 // What the block says in each state, and what its main button does. A button without an action
@@ -71,9 +70,11 @@ function view(state) {
       return { text: 'The update was not installed.', label: 'Install update', action: 'install', primary: true, more: true };
     case 'installed':
       return { text: `Version ${version} is installed.`, label: 'Check for updates', action: 'check' };
-    case 'failed':
-      return { text: failures[state.reason] || failures.install, label: 'Try again',
-        action: state.during === 'install' ? 'install' : 'check' };
+    case 'failed': {
+      const action = state.during === 'install' ? 'install' : 'check';
+      const fallback = action === 'install' ? 'The update could not be installed.' : 'Could not check for updates. Try again later.';
+      return { text: failures[state.reason] || fallback, label: 'Try again', action };
+    }
     default:
       return { text: '', label: 'Check for updates', action: 'check' };
   }
