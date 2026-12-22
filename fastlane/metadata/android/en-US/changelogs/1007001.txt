@@ -1,0 +1,1 @@
+The Score sheet and Game review now show the piece taken beside each capture, in your selected piece set. The figures also show the captured pawn for en passant and the captured piece when a pawn promotes.
