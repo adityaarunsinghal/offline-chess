@@ -115,7 +115,7 @@ test('every dialog opens on its first choice, Enter promotes to a queen, and Esc
   await page.locator('#resign').click();
   await page.getByRole('dialog').getByRole('button', { name: 'Resign game' }).click();
   await page.getByRole('dialog', { name: 'You lost' }).waitFor();
-  assert.equal(await focused(page), 'New game');
+  assert.equal(await focused(page), 'Play again');
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });
 
@@ -165,22 +165,35 @@ test('switching between Board and Stats leaves one step of history, so one Back 
   assert.equal(page.url(), 'about:blank');
 });
 
-test('paging through game history keeps the keyboard on the pager', async t => {
+test('game history shows five games per page, newest first, and keeps the keyboard on the pager', async t => {
   const page = await openBoard(t);
-  await importBackup(page, { games: lostGames(25) });
+  const games = lostGames(12).map((game, index) => ({
+    ...game, level: { ...game.level, name: 'Opponent ' + (index + 1) },
+  }));
+  await importBackup(page, { games });
+  const newestFirst = games.map(game => 'Loss vs ' + game.level.name).reverse();
+  const visibleGames = () => page.locator('.game-row strong').allTextContents();
   const position = () => page.locator('.archive-pager span').textContent();
+  assert.deepEqual(await visibleGames(), newestFirst.slice(0, 5));
   await page.locator('#next-history').focus();
   await page.keyboard.press('Enter');
   assert.deepEqual([await position(), await focused(page)], ['2 / 3', 'next-history']);
+  assert.deepEqual(await visibleGames(), newestFirst.slice(5, 10));
   // Older runs out on the last page, so the keyboard moves to Newer instead of the page body.
   await page.keyboard.press('Enter');
   assert.deepEqual([await position(), await focused(page)], ['3 / 3', 'prev-history']);
+  assert.deepEqual(await visibleGames(), newestFirst.slice(10));
   assert.equal(await page.locator('#next-history').isDisabled(), true);
   await page.keyboard.press('Enter');
   assert.deepEqual([await position(), await focused(page)], ['2 / 3', 'prev-history']);
   await page.keyboard.press('Enter');
   assert.deepEqual([await position(), await focused(page)], ['1 / 3', 'next-history']);
   assert.equal(await page.locator('#prev-history').isDisabled(), true);
+
+  await page.keyboard.press('Enter');
+  await importBackup(page, { games: games.slice(0, 5) });
+  assert.deepEqual(await visibleGames(), newestFirst.slice(-5));
+  assert.equal(await page.locator('.archive-pager').count(), 0);
 });
 
 test('a file that is not a backup can be swapped for another or dismissed, and its reason is shown as text', async t => {

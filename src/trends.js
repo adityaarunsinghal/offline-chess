@@ -1,4 +1,5 @@
-import { setDisabledStates } from './insights.js';
+import { periodDays, periodOptions, setDisabledStates } from './insights.js';
+import { readPreference, savePreference } from './play-settings.js';
 import { getStats, openingMoves, PLACEMENT_GAMES, playerMoveCount, replayGame, STARTING_RATING } from './model.js';
 
 const DAY = 86_400_000;
@@ -44,6 +45,8 @@ const groups = {
 const metrics = Object.assign({}, ...Object.values(groups));
 /** The key of every statistic Trends can plot. */
 export const trendMetrics = Object.keys(metrics);
+const trendStatistic = { key: 'trend-statistic', options: Object.entries(metrics), defaultValue: 'rating' };
+const trendPeriod = { key: 'trend-period', options: periodOptions, defaultValue: '30' };
 const snapshotMetrics = new Set(['rating', 'peak', 'streak', 'bestStreak', 'placement']);
 const qualityKeys = ['best', 'good', 'miss', 'forced'];
 const qualityMetrics = new Set(Object.keys(groups['Move quality']));
@@ -385,22 +388,32 @@ export function renderTrends(container, state, qualityStore) {
   const root = element('div', 'pc-insights pc-trends');
   const settings = element('div', 'pc-trend-settings');
   let entries = chronologicalArchive(state.games);
-  let metric = 'rating', days = 30, selectedDay = null, availableOptions;
+  let metric = readPreference(trendStatistic), period = readPreference(trendPeriod);
+  let selectedDay = null, availableOptions;
   const filters = {};
-  const metricField = selectField('Statistic', key => { metric = key; render(); });
+  const metricField = selectField('Statistic', key => {
+    metric = key;
+    savePreference(trendStatistic, key);
+    render();
+  });
   for (const [label, items] of Object.entries(groups)) {
     const group = element('optgroup');
     group.label = label;
     for (const [key, [name]] of Object.entries(items)) group.append(option(key, name));
     metricField.control.append(group);
   }
+  metricField.control.value = metric;
   metricField.syncLabel();
   const picker = element('div', 'pc-period-picker');
   picker.setAttribute('role', 'group');
   picker.setAttribute('aria-label', 'Trend period');
-  const periods = [[7, '7 days'], [30, '30 days'], [null, 'All time']];
-  for (const [period, label] of periods) {
-    picker.append(button('pc-period-control', label, () => { days = period; selectedDay = null; render(); }));
+  for (const [value, label] of periodOptions) {
+    picker.append(button('pc-period-control', label, () => {
+      period = value;
+      savePreference(trendPeriod, value);
+      selectedDay = null;
+      render();
+    }));
   }
   settings.append(metricField.field, picker);
 
@@ -408,12 +421,18 @@ export function renderTrends(container, state, qualityStore) {
   const filterToggle = element('summary', 'pc-trend-toggle', 'Game filters');
   const filterGrid = element('div', 'pc-trend-filter-grid');
   const controls = {};
+  const filterSettings = {};
   const filterNames = {
     color: ['Your color', 'Both colors'], opponent: ['Opponent', 'All opponents'],
     opening: ['Opening', 'All openings'], weekday: ['Weekday', 'All weekdays'],
   };
   for (const [key, [label, all]] of Object.entries(filterNames)) {
-    controls[key] = selectField(label, value => { filters[key] = value; selectedDay = null; render(); });
+    controls[key] = selectField(label, value => {
+      filters[key] = value;
+      savePreference(filterSettings[key], value);
+      selectedDay = null;
+      render();
+    });
     controls[key].control.append(option('', all));
     controls[key].syncLabel();
     filterGrid.append(controls[key].field);
@@ -422,9 +441,11 @@ export function renderTrends(container, state, qualityStore) {
     if (availableOptions) return;
     availableOptions = scopeOptions(entries);
     for (const [key, { control, syncLabel }] of Object.entries(controls)) {
-      control.replaceChildren(option('', filterNames[key][1]), ...availableOptions[key].map(([value, name]) => option(value, name)));
-      control.value = filters[key] || '';
-      if (!control.selectedOptions.length) control.value = filters[key] = '';
+      const options = [['', filterNames[key][1]], ...availableOptions[key]];
+      const setting = { key: 'trend-filter-' + key, options, defaultValue: '' };
+      filterSettings[key] = setting;
+      control.replaceChildren(...options.map(([value, name]) => option(value, name)));
+      control.value = filters[key] = readPreference(setting);
       syncLabel();
     }
   }
@@ -443,17 +464,18 @@ export function renderTrends(container, state, qualityStore) {
 
   let visibleTrend;
   function render(qualityRefresh = false) {
-    const trend = aggregate(entries, { metric, days, filters, qualityStore });
+    const allRecord = snapshotMetrics.has(metric);
+    if (!allRecord) refreshOptions();
+    const trend = aggregate(entries, { metric, days: periodDays(period), filters, qualityStore });
     if (qualityRefresh && visibleTrend?.first === trend.first && visibleTrend.last === trend.last && visibleTrend.warning === trend.warning &&
         trend.buckets.every((point, i) => point.analyzed === visibleTrend.buckets[i].analyzed && point.value === visibleTrend.buckets[i].value)) return;
     visibleTrend = trend;
     failure.hidden = !trend.warning;
     warning.textContent = trend.warning;
-    const allRecord = snapshotMetrics.has(metric);
     const activeFilters = Object.values(filters).filter(Boolean).length;
     filterBox.hidden = allRecord;
     filterToggle.textContent = activeFilters ? 'Game filters (' + activeFilters + ')' : 'Game filters';
-    for (const [index, [period]] of periods.entries()) picker.children[index].setAttribute('aria-pressed', String(days === period));
+    for (const [index, [value]] of periodOptions.entries()) picker.children[index].setAttribute('aria-pressed', String(value === period));
     const cadence = { day: 'Daily', week: 'Weekly', month: 'Monthly', year: trend.yearsPerBucket > 1 ? trend.yearsPerBucket + '-year intervals' : 'Yearly' }[trend.step];
     scope.textContent = cadence + ' · ' + count(trend.games, 'game');
     if (qualityMetrics.has(metric)) scope.textContent += ' · ' + numbers.format(trend.analyzed) + '/' + count(trend.moves, 'move') + ' analyzed';

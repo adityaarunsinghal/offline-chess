@@ -2,9 +2,12 @@ import { Chess } from 'chess.js';
 import { gamePgn, getStats, openingMoves, replayGame } from './model.js';
 import { animateMove, stopBoardMotion } from './motion.js';
 import { renderQualitySummary, renderSelectedMoveQuality } from './quality-view.js';
+import { readPreference, savePreference } from './play-settings.js';
 
 const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-const periods = [[7, '7 days'], [30, '30 days'], [null, 'All time']];
+export const periodOptions = [['7', '7 days'], ['30', '30 days'], ['all', 'All time']];
+const activityPeriod = { key: 'activity-period', options: periodOptions, defaultValue: '7' };
+export const periodDays = value => value === 'all' ? null : Number(value);
 const pieceNames = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
 const resultNames = { win: 'Win', draw: 'Draw', loss: 'Loss' };
 const reasonNames = {
@@ -166,11 +169,10 @@ export function renderActivity(container, state) {
   picker.setAttribute('role', 'group');
   picker.setAttribute('aria-label', 'Activity period');
   const content = element('div', 'pc-activity-content');
-  let selectedDays = 7;
-  function show(days) {
-    selectedDays = days;
-    const stats = summarizeActivity(state.games, days);
-    controls.forEach(([value, control]) => control.setAttribute('aria-pressed', String(value === days)));
+  let period = readPreference(activityPeriod);
+  function show() {
+    const stats = summarizeActivity(state.games, periodDays(period));
+    controls.forEach(([value, control]) => control.setAttribute('aria-pressed', String(value === period)));
     if (!stats.total) {
       const empty = element('div', 'pc-activity-empty');
       const anyGames = state.games.length > 0;
@@ -182,17 +184,21 @@ export function renderActivity(container, state) {
     content.replaceChildren(resultSection(stats), weekdaySection(stats.weekdayCounts));
     if (stats.openings.length) content.append(openingSection(stats.openings));
   }
-  const controls = periods.map(([days, label]) => {
-    const control = button('pc-period-control', label, () => show(days));
+  const controls = periodOptions.map(([value, label]) => {
+    const control = button('pc-period-control', label, () => {
+      period = value;
+      savePreference(activityPeriod, period);
+      show();
+    });
     picker.append(control);
-    return [days, control];
+    return [value, control];
   });
   root.append(picker, element('p', 'pc-insights-note pc-period-scope', 'Completed practice games, grouped by local finish date.'), content);
   container.replaceChildren(root);
-  show(selectedDays);
+  show();
   return nextState => {
     state = nextState;
-    show(selectedDays);
+    show();
   };
 }
 

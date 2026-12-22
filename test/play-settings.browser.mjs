@@ -1,5 +1,8 @@
 // Use the production app, including the actual local engine and its persistence layer.
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { chromium } from '@playwright/test';
 import { preview } from 'vite';
@@ -115,4 +118,88 @@ test('move timing persists, delays the accepted reply and cancels a pending repl
   await openSettings();
   assert.equal(await delay.inputValue(), '0');
   assert.equal(await motion.inputValue(), '0');
+});
+
+test('board and new game choices survive a relaunch, a backup import and two Random starts', async t => {
+  const backup = JSON.parse(await readFile(new URL('./fixtures/pocket-chess-1.2.0-backup.json', import.meta.url), 'utf8'));
+  backup.active.playerColor = 'b';
+  const server = await preview({ logLevel: 'error', preview: { host: '127.0.0.1', port: 0 } });
+  t.after(() => server.close());
+  const profile = await mkdtemp(path.join(tmpdir(), 'offline-chess-preferences-'));
+  let context, page;
+  t.after(async () => { await context?.close(); await rm(profile, { recursive: true, force: true }); });
+  async function launch() {
+    context = await chromium.launchPersistentContext(profile, { viewport: { width: 320, height: 640 } });
+    page = await context.newPage();
+    await page.goto(server.resolvedUrls.local[0]);
+    await page.locator('#board [data-square="a1"]').waitFor();
+  }
+  const close = () => page.locator('#close-dialog').click();
+  const selectedSide = () => page.locator('input[name="side"]:checked').inputValue();
+  async function restore() {
+    await page.locator('#stats-tab').click();
+    await page.locator('#backup-file').setInputFiles({
+      name: 'old-games.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)),
+    });
+    await page.getByRole('dialog').getByRole('button', { name: 'Import backup', exact: true }).click();
+    await page.getByRole('dialog').waitFor({ state: 'hidden' });
+    await page.locator('#board-tab').click();
+  }
+  await launch();
+  // Material from an existing installation, including its open game's per-tab rotation.
+  await page.evaluate(id => {
+    localStorage.setItem('pocket-chess-piece-style', 'wood');
+    sessionStorage.setItem('flipped-game', id);
+    localStorage.setItem('pocket-chess-bot-move-delay', '5000');
+  }, backup.active.id);
+  await page.reload();
+  await restore();
+  assert.equal(await page.locator('#top-seat strong').textContent(), 'You');
+  assert.equal(await page.locator('#top-seat .side-name').textContent(), 'Black');
+  assert.match(await page.locator('[data-square="e1"] img').getAttribute('src'), /wk\.webp$/);
+  await page.locator('#new-game').click();
+  assert.equal(await page.locator('#level').inputValue(), 'club');
+  assert.equal(await selectedSide(), 'b');
+  await page.locator('#level').selectOption('expert');
+  await page.getByLabel('Random', { exact: true }).check();
+  await close();
+
+  await page.locator('#app-menu').click();
+  await page.locator('#appearance').selectOption('dark');
+  await page.locator('#move-animation-speed').selectOption('0');
+  await page.locator('#saved-games-limit').selectOption('all');
+  await close();
+  // Flip to the player's view and back to choose the opponent's view explicitly.
+  for (const seat of ['#bottom-seat', '#top-seat']) {
+    await page.locator('#game-options').click();
+    assert.equal(await page.locator('#piece-style').inputValue(), 'wood');
+    await page.locator('#flip-board').click();
+    assert.equal(await page.locator(seat + ' strong').textContent(), 'You');
+  }
+
+  await context.close();
+  await launch();
+  await restore();
+  assert.equal(await page.locator('#top-seat strong').textContent(), 'You');
+  await page.locator('#app-menu').click();
+  for (const [key, value] of [['bot-move-delay', '5000'], ['move-animation-speed', '0'], ['appearance', 'dark'], ['saved-games-limit', 'all']]) {
+    assert.equal(await page.locator('#' + key).inputValue(), value);
+  }
+  await close();
+
+  for (const [roll, color] of [[0.1, 'White'], [0.9, 'Black']]) {
+    await page.locator('#new-game').click();
+    assert.equal(await selectedSide(), 'random');
+    assert.equal(await page.locator('#level').inputValue(), 'expert');
+    await page.evaluate(value => { Math.random = () => value; }, roll);
+    await page.getByRole('button', { name: 'Start game' }).click();
+    if (color === 'White') await page.getByRole('button', { name: 'Replace game', exact: true }).click();
+    await page.getByRole('dialog').waitFor({ state: 'hidden' });
+    assert.equal(await page.locator('#top-seat strong').textContent(), 'You');
+    assert.equal(await page.locator('#top-seat .side-name').textContent(), color);
+    assert.equal(await page.locator('#bottom-seat strong').textContent(), 'Expert');
+    assert.match(await page.locator('[data-square="e1"] img').getAttribute('src'), /wk\.webp$/);
+  }
+  await page.locator('#new-game').click();
+  assert.equal(await selectedSide(), 'random');
 });

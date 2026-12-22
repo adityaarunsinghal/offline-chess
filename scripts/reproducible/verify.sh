@@ -7,7 +7,7 @@ set -eu
 
 signed=${1:?Usage: verify.sh signed.apk [display-name]}
 name=${2:-$signed}
-# The certificate of the official releases, as printed in README.md and ANDROID.md.
+# The certificate of the official releases, as printed in ANDROID.md.
 official=9de1e0aa713ea7eee5fb0fc6e28a1f2b817e413974142586537e076597a933ee
 work=$(mktemp -d /tmp/offline-chess-verify.XXXXXX)
 

@@ -98,7 +98,8 @@ export function gameEndHtml(summary) {
     </dl>
     <div class="dialog-actions">
       <button class="button" type="button" data-end-action="review">Review game</button>
-      <button class="button primary" type="button" data-end-action="new" autofocus>New game</button>
+      <button class="button" type="button" data-end-action="setup">Game setup</button>
+      <button class="button primary" type="button" data-end-action="play" autofocus>Play again</button>
     </div>
   </div>`;
 }
@@ -202,7 +203,8 @@ function animateResult(board, record, unit, lead, animations) {
  * Board animation followed by the result modal for a game that just ended in this tab.
  * Nothing is stored: a reload, a returning visit or an imported archive never calls show().
  */
-export function createGameEnd({ board, dialog, dialogBody, announcer, openDialog, getState, canShow, onNewGame, onReview }) {
+export function createGameEnd({ board, dialog, dialogBody, announcer, openDialog, getState, canShow, onPlayAgain, onNewGame, onReview }) {
+  let presentedRevision;
   const finished = id => {
     const { active, games } = getState();
     return !active && games.at(-1)?.id === id ? games.at(-1) : null;
@@ -214,9 +216,10 @@ export function createGameEnd({ board, dialog, dialogBody, announcer, openDialog
     openDialog(summary.title, 'game-end', gameEndHtml(summary));
     dialog.setAttribute('aria-describedby', 'pc-end-reason pc-end-rating');
     const action = name => dialogBody.querySelector('[data-end-action="' + name + '"]');
-    action('new').onclick = onNewGame;
+    action('play').onclick = event => onPlayAgain(record, event.currentTarget);
+    action('setup').onclick = onNewGame;
     action('review').onclick = () => onReview(record);
-    action('new').focus({ preventScroll: true });
+    action('play').focus({ preventScroll: true });
     // The modal can appear under a finger that was aiming at the board. Ignore that tap.
     const settled = () => dialog.classList.remove('pc-end-settling');
     dialog.classList.add('pc-end-settling');
@@ -230,7 +233,8 @@ export function createGameEnd({ board, dialog, dialogBody, announcer, openDialog
 
   function show(gameId) {
     const record = finished(gameId);
-    if (!record || !canShow()) return;
+    if (!record || !canShow() || getState().revision === presentedRevision) return;
+    presentedRevision = getState().revision;
     // The modal's title and description announce the result. Keep the board's own
     // announcement, which changed in this same task, from saying it as well.
     const live = announcer.getAttribute('aria-live');

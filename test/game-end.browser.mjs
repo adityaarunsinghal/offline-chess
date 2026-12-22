@@ -232,7 +232,7 @@ test('a win spreads amber from the mated king, then opens a small labelled modal
   await modal.waitFor();
   assert.deepEqual(await boardState(page).then(({ sequence, running }) => [sequence, running]), [null, 0]);
   assert.equal((await look(page, 'e8')).turn, 0);
-  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'New game');
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Play again');
   assert.equal(await page.locator('#dialog').getAttribute('data-kind'), 'game-end');
   assert.equal(await page.locator('#dialog .pc-end').getAttribute('data-result'), 'win');
 
@@ -316,7 +316,7 @@ test('a loss to the bot’s mating move plays in about a second by itself and An
   assert.equal(await page.locator('#dialog dd small').textContent(), 'best 1');
   await expect(modal).toHaveAccessibleDescription(
     `Checkmate · White against Club ${figures.before} to ${figures.after} down ${figures.delta.slice(1)}. ${figures.caption}`);
-  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'New game');
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Play again');
   assert.deepEqual(await boardState(page).then(({ sequence, running }) => [sequence, running]), [null, 0]);
 
   await assertFits(page);
@@ -336,7 +336,7 @@ test('a loss to the bot’s mating move plays in about a second by itself and An
   assert.equal(await page.locator('#undo-turn').isHidden(), true);
 });
 
-test('resigning tips your king, a tap skips to the modal, and New game leaves play, replies and Undo working', async t => {
+test('resigning tips your king, a tap skips to the modal, and Play again starts immediately with play, replies and Undo working', async t => {
   const page = await openPage(t, { speed: '120' });
   await page.getByRole('heading', { name: 'Your move' }).waitFor();
   const resting = (await look(page, 'a8')).color;
@@ -375,13 +375,11 @@ test('resigning tips your king, a tap skips to the modal, and New game leaves pl
   assert.equal(await page.locator('#dialog dd small').count(), 0);
   await assertFits(page);
 
-  await modal.getByRole('button', { name: 'New game' }).tap();
-  await page.getByRole('dialog', { name: 'New game' }).waitFor();
-  assert.deepEqual(await page.locator('#dialog').evaluate(dialog => [dialog.dataset.kind, dialog.getAttribute('aria-describedby')]), ['new-game', null]);
-  await page.getByRole('button', { name: 'Start game' }).tap();
+  await modal.getByRole('button', { name: 'Play again' }).tap();
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
   await page.getByRole('heading', { name: 'Your move' }).waitFor();
-  assert.equal(await page.locator('#match-announcer').getAttribute('aria-live'), 'polite');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.square), 'e2');
+  await expect(page.locator('#match-announcer')).toHaveAttribute('aria-live', 'polite');
   await move(page, 'e2', 'e4');
   await waitForHalfMoves(page, 2);
   await page.getByRole('button', { name: 'Undo', exact: true }).tap();
@@ -435,6 +433,44 @@ test('a draw marks both kings quietly at Slow speed and Review game opens this g
   assert.equal(await page.locator('.rating-value').textContent(), figures.after);
 });
 
+test('Play again uses saved game choices, rolls Random again, and Game setup allows a change', async t => {
+  const page = await openPage(t, { speed: '0' });
+  await page.getByRole('heading', { name: 'Your move' }).waitFor();
+  await page.locator('#new-game').tap();
+  await page.locator('#level').selectOption('casual');
+  await page.getByLabel('Random', { exact: true }).check();
+  await page.locator('#close-dialog').tap();
+  const resign = async () => {
+    await page.locator('#game-options').tap();
+    await page.locator('#resign').tap();
+    await page.getByRole('dialog').getByRole('button', { name: 'Resign game' }).tap();
+    await page.getByRole('dialog', { name: 'You lost' }).waitFor();
+  };
+
+  for (const [roll, side] of [[.9, 'Black'], [.1, 'White']]) {
+    await resign();
+    await page.evaluate(roll => { Math.random = () => roll; }, roll);
+    await page.keyboard.press('Enter');
+    await page.getByRole('dialog').waitFor({ state: 'hidden' });
+    assert.equal(await page.locator('#bottom-seat .side-name').textContent(), side);
+    assert.equal(await page.locator('#top-seat strong').textContent(), 'Casual');
+  }
+  await resign();
+  const games = await storedGames(page);
+  assert.deepEqual(games.map(game => [game.playerColor, game.level.id]),
+    [['w', 'beginner'], ['b', 'casual'], ['w', 'casual']]);
+  await page.getByRole('dialog').getByRole('button', { name: 'Game setup' }).tap();
+  await page.getByRole('dialog', { name: 'New game' }).waitFor();
+  assert.equal(await page.locator('#level').inputValue(), 'casual');
+  assert.equal(await page.getByLabel('Random', { exact: true }).isChecked(), true);
+  await page.locator('#level').selectOption('club');
+  await page.getByLabel('White', { exact: true }).check();
+  await page.getByRole('dialog').getByRole('button', { name: 'Start game' }).tap();
+  await page.getByRole('heading', { name: 'Your move' }).waitFor();
+  assert.equal(await page.locator('#top-seat strong').textContent(), 'Club');
+  assert.deepEqual(await storedGames(page), games);
+});
+
 test('with animation Off a promotion mate opens the modal at once, beside the board in landscape', async t => {
   const page = await openPage(t, { viewport: { width: 640, height: 360 }, speed: '0' });
   await importBackup(page, { active: unfinished(casual, knightMate, 95), games: [] });
@@ -451,7 +487,7 @@ test('with animation Off a promotion mate opens the modal at once, beside the bo
   assert.deepEqual(await boardState(page), { sequence: null, running: 0, created: 0, modal: true });
   assert.equal(await page.evaluate(() => window.sawSequence), undefined);
   assert.equal(await page.locator('#dialog').evaluate(dialog => dialog.getAnimations().length), 0);
-  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'New game');
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Play again');
 
   const games = await storedGames(page);
   assert.deepEqual([games.length, games[0].moves.at(-1), games[0].result], [1, 'g7f8n', 'win']);
@@ -503,8 +539,7 @@ test('System default follows reduced motion, and Escape skips a sequence that do
 
   // The same setting animates once the device no longer asks for reduced motion.
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await modal.getByRole('button', { name: 'New game' }).tap();
-  await page.getByRole('button', { name: 'Start game' }).tap();
+  await modal.getByRole('button', { name: 'Play again' }).tap();
   await page.getByRole('heading', { name: 'Your move' }).waitFor();
   await resign();
   await page.locator('#board[data-game-end="loss"]').waitFor();
@@ -581,8 +616,7 @@ test('switching apps mid-sequence still shows the modal once, leaving the board 
   assert.deepEqual(await boardState(other), { sequence: null, running: 0, created: 0, modal: false });
 
   // Browser Back or Forward moves to Stats during the next sequence.
-  await modal.getByRole('button', { name: 'New game' }).tap();
-  await page.getByRole('button', { name: 'Start game' }).tap();
+  await modal.getByRole('button', { name: 'Play again' }).tap();
   await page.getByRole('heading', { name: 'Your move' }).waitFor();
   await resign();
   await page.evaluate(() => { location.hash = 'stats'; });

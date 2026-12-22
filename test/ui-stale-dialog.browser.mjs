@@ -128,8 +128,7 @@ test('a game that another tab moved on, ended or replaced is resigned as it stan
   await first.getByRole('dialog', { name: 'You lost' }).waitFor();
   let record = await saved(first);
   assert.deepEqual([record.active, record.games.length, record.games[0].moves.length], [null, 1, 4]);
-  await first.getByRole('dialog').getByRole('button', { name: 'New game' }).click();
-  await first.getByRole('dialog').getByRole('button', { name: 'Start game' }).click();
+  await first.getByRole('dialog').getByRole('button', { name: 'Play again' }).click();
   await first.getByRole('dialog').waitFor({ state: 'hidden' });
 
   // A question about a game that is gone closes itself and changes nothing.
@@ -154,4 +153,29 @@ test('a game that another tab moved on, ended or replaced is resigned as it stan
   await first.locator('#notice').filter({ hasText: 'changed' }).waitFor();
   record = await saved(first);
   assert.deepEqual([record.active.id, record.active.moves.length], [theirs.id, 2]);
+});
+
+test('Play again from an old result card keeps a new game another tab has already started', async t => {
+  const context = await browser.newContext();
+  t.after(() => context.close());
+  const first = await openBoard(t, context);
+  const second = await openBoard(t, context);
+  await first.locator('#game-options').click();
+  await first.locator('#resign').click();
+  await first.getByRole('dialog').getByRole('button', { name: 'Resign game' }).click();
+  const result = first.getByRole('dialog', { name: 'You lost' });
+  await result.waitFor();
+  await second.getByRole('heading', { name: 'You lost' }).waitFor();
+  await second.locator('#new-game').click();
+  await second.getByRole('button', { name: 'Start game' }).click();
+  await second.getByRole('heading', { name: 'Your move' }).waitFor();
+  await move(second, 'e2', 'e4');
+  await waitForHalfMoves(second, 2);
+  await waitForHalfMoves(first, 2);
+  const before = await saved(second);
+
+  await result.getByRole('button', { name: 'Play again' }).click();
+  await result.waitFor({ state: 'hidden' });
+  await first.locator('#notice').filter({ hasText: 'game on the board changed' }).waitFor();
+  assert.deepEqual(await saved(first), before);
 });

@@ -67,6 +67,16 @@ test('Trends opens from Stats, exposes dates, and fits archived names and contro
   assert.equal(await page.locator('.pc-trend-scope').textContent(), 'Daily · 1 game');
   await statistic.selectOption('scoreRate');
   assert.equal(await readout.textContent(), '0%');
+  await page.reload();
+  await trendsButton.tap();
+  assert.equal(await statistic.inputValue(), 'scoreRate');
+  assert.equal(await page.getByRole('button', { name: 'All time' }).getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('.pc-trend-scope').textContent(), 'Daily · 1 game');
+  await page.locator('.pc-trend-toggle').tap();
+  assert.equal(await filter('Your color').inputValue(), 'b');
+  assert.equal(await filter('Opening').inputValue(), 'e2e4 c7c5');
+  assert.equal(await filter('Opponent').inputValue(), level.id);
+  assert.equal(await filter('Weekday').inputValue(), String(yesterday.getDay()));
 
   // Measure the wrapped display text, the control that owns the native popup,
   // and its actual arrow gutter under both Android system appearance settings.
@@ -111,6 +121,13 @@ test('Trends opens from Stats, exposes dates, and fits archived names and contro
   await statistic.selectOption('coverage');
   await page.getByText('Daily · 3 games · 3/3 moves analyzed', { exact: true }).waitFor();
   assert.equal(await readout.textContent(), '100%');
+  await page.locator('#close-dialog').tap();
+  await page.getByRole('button', { name: 'Activity', exact: true }).tap();
+  assert.equal(await page.getByRole('button', { name: '7 days' }).getAttribute('aria-pressed'), 'true');
+  await page.getByRole('button', { name: '30 days' }).tap();
+  await page.reload();
+  await page.getByRole('button', { name: 'Activity', exact: true }).tap();
+  assert.equal(await page.getByRole('button', { name: '30 days' }).getAttribute('aria-pressed'), 'true');
   assert.deepEqual(errors, []);
 });
 

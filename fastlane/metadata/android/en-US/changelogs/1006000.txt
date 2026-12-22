@@ -1,0 +1,4 @@
+• Tap Play again on the result card to start another game with your chosen opponent and side. Random picks a side for each game.
+• Offline Chess remembers your opponent, side and board orientation when you reopen the app.
+• Activity remembers its time period. Trends remembers your statistic, time period and game filters.
+• Game history shows five games per page. Tap Older or Newer to browse the rest.

@@ -3,7 +3,10 @@ import { getBotMove, cancelBotMove } from './engine.js';
 import { LEVELS, getLevel } from './levels.js';
 import { openGameStore, getStats, isSummary, lastPlayerMoveIndex, replayGame, prepareBackup, MAX_BACKUP_BYTES } from './model.js';
 import { watchInstallation, promptInstall, prepareOffline } from './install.js';
-import { appearance, botMoveDelay, moveAnimation, readPreference, savePreference } from './play-settings.js';
+import {
+  appearance, boardOrientation, botMoveDelay, moveAnimation, newGameChoices, nextGameOptions,
+  opponent, pieceSet, playAs, readBoardFlipped, readPreference, resolvePlayerColor, savePreference,
+} from './play-settings.js';
 import { applyAppearance, watchAppearance } from './theme.js';
 import { renderActivity, renderReplay } from './insights.js';
 import { createQualityStore } from './quality-store.js';
@@ -54,8 +57,7 @@ function escapeHtml(value) {
 }
 const colorName = color => color === 'w' ? 'White' : 'Black';
 const otherColor = color => color === 'w' ? 'b' : 'w';
-let pieceStyle = 'classic';
-try { if (localStorage.getItem('pocket-chess-piece-style') === 'wood') pieceStyle = 'wood'; } catch { /* Use the default artwork. */ }
+let pieceStyle = readPreference(pieceSet);
 const woodUrl = (color, type) => import.meta.env.BASE_URL + 'pieces/' + color + type + '.webp';
 const pieceUrl = (color, type) => pieceStyle === 'wood' ? woodUrl(color, type) : import.meta.env.BASE_URL + 'pieces/classic/' + color + type + '.svg';
 const wordCount = (value, noun) => value + ' ' + noun + (value === 1 ? '' : 's');
@@ -80,6 +82,7 @@ let modalKind = '';
 let updateActivity;
 let activityRevision;
 let updateTrends;
+const GAMES_PER_HISTORY_PAGE = 5;
 let archivePage = 0;
 let noticeTimer;
 let importRequest = 0;
@@ -387,7 +390,7 @@ function refreshBoard() {
   seenRevision = store.state.revision;
   setSelection(null);
   if (previousId !== game?.id || previousColor !== game?.playerColor || !squares.size) {
-    try { flipped = game?.id === sessionStorage.getItem('flipped-game'); } catch { flipped = false; }
+    flipped = readBoardFlipped(game?.id);
     focusSquare = game?.playerColor === 'b' ? 'e7' : 'e2';
     layoutBoard();
   }
@@ -549,23 +552,31 @@ function closeStaleDialog(message) {
   showNotice(message);
 }
 
+function rememberChoice(setting, value, report = dialogError) {
+  if (!savePreference(setting, value)) report('This preference will last until you close the app. Device storage is unavailable.');
+}
+
 function newGameDialog() {
   if (!store) return;
-  const chosen = getLevel(game?.level.id ?? LEVELS[0].id);
-  const options = LEVELS.map(level => `<option value="${level.id}" ${level.id === chosen.id ? 'selected' : ''}>${level.name} · ~${level.rating}</option>`).join('');
-  const color = game?.playerColor || 'w';
-  const colors = [['w','White'],['b','Black'],['random','Random']].map(([value, label]) => `<label><input type="radio" name="side" value="${value}" ${value === color ? 'checked' : ''}>${value === 'random' ? '' : '<span aria-hidden="true" class="stone ' + (value === 'b' ? 'black' : '') + '"></span>'}${label}</label>`).join('');
+  const { level: chosen, side: color } = newGameChoices(store.state.active ?? store.state.games.at(-1));
+  const options = opponent.options.map(([value, label]) => `<option value="${value}" ${value === chosen.id ? 'selected' : ''}>${label}</option>`).join('');
+  const colors = playAs.options.map(([value, label]) => `<label><input type="radio" name="side" value="${value}" ${value === color ? 'checked' : ''}>${value === 'random' ? '' : '<span aria-hidden="true" class="stone ' + (value === 'b' ? 'black' : '') + '"></span>'}${label}</label>`).join('');
   openDialog('New game', 'new-game', `<form id="new-game-form">
     <label class="field-label" for="level">Opponent · estimated rating</label><select id="level">${options}</select>
     <p id="level-note" class="field-note">${chosen.description}</p>
     <fieldset><legend>Play as</legend><div class="side-picker">${colors}</div></fieldset>
     <div class="dialog-actions"><button class="button primary" type="submit">Start game</button></div></form>`);
-  el('level').onchange = event => { el('level-note').textContent = getLevel(event.target.value).description; };
+  el('level').onchange = event => {
+    rememberChoice(opponent, event.target.value);
+    el('level-note').textContent = getLevel(event.target.value).description;
+  };
+  for (const radio of el('new-game-form').elements.side) {
+    radio.onchange = () => rememberChoice(playAs, radio.value);
+  }
   el('new-game-form').onsubmit = async event => {
     event.preventDefault();
     const level = getLevel(el('level').value);
     const side = new FormData(event.currentTarget).get('side');
-    const playerColor = side === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : side;
     // Read the board when a button is pressed, not when the dialog opened: a reply that was
     // still being saved, or a move in another tab, has changed the position since then.
     const replaced = store.state.active;
@@ -576,7 +587,9 @@ function newGameDialog() {
         closeStaleDialog('The game on the board changed. Check it before starting a new one.');
         return;
       }
-      await store.startGame({ playerColor, level }, revision, { replaceExisting: Boolean(active) });
+      await store.startGame({ playerColor: resolvePlayerColor(side), level }, revision, { replaceExisting: Boolean(active) });
+      rememberChoice(opponent, level.id, showNotice);
+      rememberChoice(playAs, side, showNotice);
       if (route() !== 'board') showRoute('board');
     }
     if (replaced?.moves.length) {
@@ -593,21 +606,22 @@ function newGameDialog() {
 function gameOptions() {
   if (!store) return;
   const active = store.state.active;
+  const styles = pieceSet.options.map(([value, label]) => `<option value="${value}">${label}</option>`).join('');
   openDialog('Game options', 'game-options', `<label class="field-label" for="piece-style">Piece set</label>
-    <select id="piece-style"><option value="classic">Classic silhouettes</option><option value="wood">Carved wood</option></select><div class="option-list">
+    <select id="piece-style">${styles}</select><div class="option-list">
     <button id="flip-board" class="button">${icon('flip')} Flip board</button>
     ${active ? '<button id="resign" class="button danger-link">' + icon('flag') + ' Resign game</button>' : ''}
     </div>`);
   el('piece-style').value = pieceStyle;
   el('piece-style').onchange = event => {
     pieceStyle = event.target.value;
-    try { localStorage.setItem('pocket-chess-piece-style', pieceStyle); } catch { /* The choice lasts for this session. */ }
+    rememberChoice(pieceSet, pieceStyle);
     drawBoard();
     renderSeats();
   };
   el('flip-board').onclick = () => {
     flipped = !flipped;
-    try { if (flipped) sessionStorage.setItem('flipped-game', game?.id || ''); else sessionStorage.removeItem('flipped-game'); } catch { /* Orientation still works in this tab. */ }
+    rememberChoice(boardOrientation, flipped ? 'opponent' : 'player', showNotice);
     layoutBoard(); drawBoard();
     renderSeats();
     dialog.close();
@@ -640,9 +654,8 @@ function openSettings(returnTo) {
     const control = el(setting.key);
     control.value = readPreference(setting);
     control.onchange = () => {
-      const saved = savePreference(setting, control.value);
+      rememberChoice(setting, control.value);
       if (setting === appearance) applyAppearance();
-      if (!saved) dialogError('This preference will last until you close the app. Device storage is unavailable.');
     };
   }
   installControls();
@@ -685,7 +698,7 @@ function renderStats() {
   const state = store.state;
   if (cachedStatsGames === state.games && statsPageRendered === archivePage) return;
   const stats = getStats(state);
-  const pageCount = Math.max(1,Math.ceil(stats.total / 10));
+  const pageCount = Math.max(1, Math.ceil(stats.total / GAMES_PER_HISTORY_PAGE));
   archivePage = Math.min(archivePage, pageCount - 1);
   cachedStatsGames = state.games;
   statsPageRendered = archivePage;
@@ -702,8 +715,8 @@ function renderStats() {
     return `<tr><td>${colorName(color)}</td><td class="num">${line.wins}</td><td class="num">${line.draws}</td><td class="num">${line.losses}</td></tr>`;
   }).join('');
   const historyRows = [];
-  const newest = stats.total - 1 - archivePage * 10;
-  for (let i = newest; i >= 0 && i > newest - 10; i--) {
+  const newest = stats.total - 1 - archivePage * GAMES_PER_HISTORY_PAGE;
+  for (let i = newest; i >= 0 && i > newest - GAMES_PER_HISTORY_PAGE; i--) {
     const record = state.games[i];
     const delta = signedChange(stats.ratingHistory[i].change);
     // A summary has no moves to replay or export, so it has no Review action.
@@ -772,10 +785,33 @@ function reviewFromBoard({ id }) {
   }
 }
 
+async function playAgain(record, button) {
+  const { active, games, revision } = store.state;
+  if (active || games.at(-1)?.id !== record.id) {
+    closeStaleDialog('The game on the board changed. Check it before starting a new one.');
+    return;
+  }
+  button.disabled = true;
+  try {
+    // startGame checks this revision again at the point of writing. An active game is never replaced here.
+    await store.startGame(nextGameOptions(record), revision);
+    if (dialog.open && dialogBody.contains(button)) {
+      dialog.close();
+      squares.get(focusSquare)?.focus({ preventScroll: true });
+    }
+  } catch (error) {
+    if (dialog.open && dialogBody.contains(button)) dialogError(error.message);
+    else showNotice(error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
 const gameEnd = createGameEnd({
   board, dialog, dialogBody, announcer: el('match-announcer'), openDialog,
   getState: () => store.state,
   canShow: () => route() === 'board' && !dialog.open,
+  onPlayAgain: playAgain,
   onNewGame: newGameDialog,
   onReview: reviewFromBoard,
 });
@@ -917,7 +953,7 @@ watchAppearance();
 async function boot() {
   store = await openGameStore();
   if (store.state.revision === 0 && !store.state.active && !store.state.games.length) {
-    try { await store.startGame({ playerColor: 'w', level: LEVELS[0] }); }
+    try { await store.startGame(nextGameOptions()); }
     catch (error) {
       await store.refresh();
       if (!store.state.active && !store.state.games.length) showNotice(error.message);

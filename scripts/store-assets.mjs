@@ -73,7 +73,7 @@ try {
   const mate = final.moves({ verbose: true }).find(move => move.san.endsWith('#')).lan;
   await page.locator('#board [data-square="' + mate.slice(0, 2) + '"]').tap();
   await page.locator('#board [data-square="' + mate.slice(2, 4) + '"]').tap();
-  await page.getByRole('dialog').getByRole('button', { name: 'New game' }).waitFor({ timeout: 15000 });
+  await page.getByRole('dialog').getByRole('button', { name: 'Play again' }).waitFor({ timeout: 15000 });
   await settle(page);
   await save(page, '2.png');
   await page.getByRole('dialog').getByRole('button', { name: /close/i }).first().tap();

@@ -62,7 +62,7 @@ dialog[data-kind="game-end"] #dialog-body { padding-block: 13px 15px; }
 .pc-end-stats dd { margin: 0; font: 700 1.55rem/1.12 var(--display); overflow-wrap: anywhere; }
 .pc-end-stats small { color: var(--muted); font: 600 .76rem/1 'DM Sans', system-ui, sans-serif; }
 .pc-end .dialog-actions { margin-top: 14px; flex-wrap: nowrap; }
-.pc-end .dialog-actions .button { min-width: 0; padding-inline: 8px; }
+.pc-end .dialog-actions .button { flex: 1 1 auto; min-width: 0; padding-inline: 5px; }
 
 /* Beside the board wherever the score sheet has its own column. */
 @media (min-width: 776px) {
