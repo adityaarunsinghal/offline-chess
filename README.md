@@ -17,6 +17,7 @@ Open the downloaded APK and tap **Install**. If Android asks, allow installation
 ## Play and review
 
 - Tap a piece, then a highlighted square to move. **New game** remembers your opponent and side. Choose **Random** once to draw a fresh color each game.
+- Choose **Classic silhouettes**, **Carved wood**, or **Art Deco** under **Game options → Piece set**. Your choice carries over to game review and future games.
 - When a game ends, tap **Play again** for another game with those choices, **Game setup** to change them, or **Review game** to step through the moves.
 - **Stats** shows your history five games per page. Use **Older** and **Newer** to browse. In Review, **Next miss** jumps to a move the local engine suggests revisiting.
 - In **Trends**, switch the x-axis between **Date** and **Game number**. Game number lets you compare games played on the same day. Choose the last 10, last 30, or all games. The app remembers your axis, range, statistic and filters.

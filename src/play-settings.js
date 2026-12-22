@@ -19,7 +19,7 @@ export const pieceSet = {
   key: 'piece-style',
   label: 'Piece set',
   defaultValue: 'classic',
-  options: [['classic', 'Classic silhouettes'], ['wood', 'Carved wood']],
+  options: [['classic', 'Classic silhouettes'], ['wood', 'Carved wood'], ['deco', 'Art Deco']],
 };
 
 export const boardOrientation = {

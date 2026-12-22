@@ -58,8 +58,11 @@ function escapeHtml(value) {
 const colorName = color => color === 'w' ? 'White' : 'Black';
 const otherColor = color => color === 'w' ? 'b' : 'w';
 let pieceStyle = readPreference(pieceSet);
-const woodUrl = (color, type) => import.meta.env.BASE_URL + 'pieces/' + color + type + '.webp';
-const pieceUrl = (color, type) => pieceStyle === 'wood' ? woodUrl(color, type) : import.meta.env.BASE_URL + 'pieces/classic/' + color + type + '.svg';
+function pieceUrl(color, type) {
+  const base = import.meta.env.BASE_URL + 'pieces/';
+  if (pieceStyle === 'wood') return base + color + type + '.webp';
+  return base + pieceStyle + '/' + color + type + '.svg';
+}
 const wordCount = (value, noun) => value + ' ' + noun + (value === 1 ? '' : 's');
 // One spelling for a rating change everywhere it is shown, with a real minus sign.
 const signedChange = change => change > 0 ? '+' + change : change < 0 ? '−' + -change : '±0';

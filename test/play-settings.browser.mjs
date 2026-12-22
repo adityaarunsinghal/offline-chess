@@ -203,3 +203,40 @@ test('board and new game choices survive a relaunch, a backup import and two Ran
   await page.locator('#new-game').click();
   assert.equal(await selectedSide(), 'random');
 });
+
+test('Art Deco updates the board and seats, survives a reload and carries into Game review', async t => {
+  const server = await preview({ logLevel: 'error', preview: { host: '127.0.0.1', port: 0 } });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 640 } });
+  await page.goto(server.resolvedUrls.local[0]);
+
+  const images = async selector => page.locator(selector).evaluateAll(async elements => {
+    await Promise.all(elements.map(image => image.decode()));
+    return elements.map(image => new URL(image.currentSrc).pathname);
+  });
+  const rank = (color, types) => [...types].map(type => `/pieces/deco/${color}${type}.svg`);
+  const startingPieces = [...rank('b', 'rnbqkbnrpppppppp'), ...rank('w', 'pppppppprnbqkbnr')];
+
+  await page.locator('#game-options').click();
+  const set = page.getByLabel('Piece set', { exact: true });
+  assert.equal(await set.inputValue(), 'classic');
+  assert.deepEqual(await set.locator('option').allTextContents(), ['Classic silhouettes', 'Carved wood', 'Art Deco']);
+  await set.selectOption({ label: 'Art Deco' });
+  assert.equal(await set.inputValue(), 'deco');
+  await page.locator('#close-dialog').click();
+  assert.deepEqual(await images('#board img'), startingPieces);
+  assert.deepEqual(await images('.seat img'), ['/pieces/deco/bn.svg', '/pieces/deco/wk.svg']);
+
+  await page.reload();
+  await page.locator('#board [data-square="e2"] img').waitFor();
+  assert.deepEqual(await images('#board img'), startingPieces);
+  await page.locator('#game-options').click();
+  assert.equal(await set.inputValue(), 'deco');
+  await page.locator('#resign').click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Resign game' }).click();
+  await page.getByRole('button', { name: 'Review game' }).click();
+  await page.locator('.pc-replay-board').waitFor();
+  assert.deepEqual(await images('.pc-replay-board img'), startingPieces);
+});

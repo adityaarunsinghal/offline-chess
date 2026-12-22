@@ -315,7 +315,7 @@ test('the Android shell hears the theme once at startup and once per change, and
   assert.deepEqual(problems, []);
 });
 
-test('black pieces of both sets stand clear of the dark squares in both themes', async t => {
+test('black pieces of all three sets stand clear of the dark squares in both themes', async t => {
   const server = await serve(t);
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -331,9 +331,9 @@ test('black pieces of both sets stand clear of the dark squares in both themes',
       const hex = getComputedStyle(document.documentElement).getPropertyValue('--board-dark').trim();
       const square = luminance(...[1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16)));
       const result = {};
-      for (const set of ['pieces/', 'pieces/classic/']) for (const type of 'kqrbnp') {
+      for (const [set, extension] of [['pieces/', '.webp'], ['pieces/classic/', '.svg'], ['pieces/deco/', '.svg']]) for (const type of 'kqrbnp') {
         const image = new Image();
-        image.src = '/' + set + 'b' + type + (set.endsWith('classic/') ? '.svg' : '.webp');
+        image.src = '/' + set + 'b' + type + extension;
         await image.decode();
         const canvas = document.createElement('canvas');
         canvas.width = canvas.height = 120;
