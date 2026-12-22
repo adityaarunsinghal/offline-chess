@@ -18,7 +18,7 @@ Improve
 
 Your games stay on your device
 • No ads, no in-app purchases, no accounts and no tracking
-• The app requests no Android permissions, so it cannot connect to the internet
+• The game never goes online. The only network use is Check for updates in Settings, which asks GitHub for a newer version when you tap it
 • Games are stored only on your device, and you choose how many keep their moves
 • Export a backup file, or a PGN of any game, whenever you like
 

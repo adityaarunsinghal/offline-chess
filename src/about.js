@@ -1,5 +1,6 @@
 // The About block in Settings, and the legal texts the app carries so they can be read
 // with no connection. Everything fetched is placed with textContent, never as markup.
+import { canCheckForUpdates, renderUpdates } from './updates.js';
 
 const version = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '';
 const native = Boolean(window.PocketChessAndroid);
@@ -43,9 +44,13 @@ export function renderAbout(onOpen) {
   const name = element('p', 'about-name');
   name.append(element('strong', null, 'Offline Chess'));
   if (version) name.append(' ', element('span', 'about-version', 'Version ' + version));
-  const privacy = element('p', 'field-note', native
-    ? 'Your games stay on this device. The app has no network access.'
-    : 'Your games stay on this device. The app sends nothing over the network.');
+  // Only the APK from GitHub can check for updates; the Google Play build has no network access.
+  const updates = renderUpdates();
+  const privacy = element('p', 'field-note', !native
+    ? 'Your games stay on this device. The app sends nothing over the network.'
+    : canCheckForUpdates()
+      ? 'Your games stay on this device. Only Check for updates goes online, to ask GitHub for the newest version.'
+      : 'Your games stay on this device. The app has no network access.');
   const license = element('p', 'field-note', 'Free software under the GNU GPL, version 3 or later.');
   const source = element('p', 'field-note', 'Source code: ');
   // Plain text that selects whole, because the installed app cannot open a link.
@@ -64,7 +69,7 @@ export function renderAbout(onOpen) {
     button.onclick = () => onOpen(key);
     actions.append(button);
   }
-  section.append(heading, name, privacy, license, source, actions);
+  section.append(heading, name, ...(updates ? [updates] : []), privacy, license, source, actions);
   return section;
 }
 

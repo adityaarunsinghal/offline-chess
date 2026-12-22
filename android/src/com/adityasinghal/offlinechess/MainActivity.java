@@ -17,6 +17,7 @@ import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -183,8 +184,23 @@ public final class MainActivity extends Activity {
             }
         });
         board.addJavascriptInterface(new PageBridge(), "PocketChessAndroid");
+        attachUpdater();
         if (Build.VERSION.SDK_INT >= 33) backCallback = new BackCallback(this, this::dismissOrLeave);
         board.loadUrl(START);
+    }
+
+    // The APK published on GitHub carries GitHubUpdater, behind Check for updates in Settings. The
+    // Google Play bundle is built without that class; the app then has no such button and no
+    // network access. A failure here must never stop the game from opening.
+    private void attachUpdater() {
+        try {
+            Class.forName("com.adityasinghal.offlinechess.GitHubUpdater")
+                .getMethod("attach", Activity.class, WebView.class).invoke(null, this, board);
+        } catch (ClassNotFoundException builtWithout) {
+            // The Play bundle, or an APK built with --without-updater.
+        } catch (ReflectiveOperationException | RuntimeException error) {
+            Log.w("OfflineChess", "Check for updates is unavailable", error);
+        }
     }
 
     // From Android 15 the window reaches behind the status bar, the navigation bar and any display

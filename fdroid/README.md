@@ -23,4 +23,6 @@ To test locally first, follow "Build environment" in F-Droid's [Submitting to F-
 
 F-Droid's [inclusion policy](https://f-droid.org/docs/Inclusion_Policy/) says an app "should have been actively developed for at least 6 months in public", unless it "has been proven to have some users" or its author maintains other apps on F-Droid. It also advises "an Application ID that stems from a domain name owned by the developer", which `com.adityasinghal.offlinechess` does. The first release that contains the reproducible build is 1.4.0.
 
+The APK includes Check for updates, which downloads a newer APK from this project's GitHub releases only after the person taps it, and installs it only after they confirm in Android's own dialog. The policy allows downloading updates with "explicit user consent" that is opt-in. A reviewer may still ask for a build without it, since an update from GitHub does not pass through F-Droid. `node scripts/android-build.mjs --unsigned --without-updater` builds one, but that APK no longer matches the developer-signed one, so F-Droid would sign it with its own key.
+
 A reviewer may ask about the prebuilt Rolldown and Lightning CSS binaries that `npm ci` installs for Vite. The policy allows prebuilt build tools that Debian does not package, and F-Droid's own React Native template installs npm packages during the build.

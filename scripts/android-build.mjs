@@ -12,14 +12,22 @@ const dist = path.join(root, 'dist');
 const android = path.join(root, 'android');
 const appId = 'com.adityasinghal.offlinechess';
 const flags = process.argv.slice(2);
-const debug = flags[0] === '--debug';
+const debug = flags.includes('--debug');
 // An unsigned build lets a store or a reproducibility check apply its own signature.
-const unsigned = flags[0] === '--unsigned';
+const unsigned = flags.includes('--unsigned');
 // Google Play takes an Android App Bundle and builds the APKs it serves from it.
-const bundle = flags[0] === '--bundle';
-if (flags.length > 1 || (flags.length === 1 && !debug && !unsigned && !bundle)) {
-  throw new Error('Usage: node scripts/android-build.mjs [--debug | --unsigned | --bundle]');
+const bundle = flags.includes('--bundle');
+const withoutUpdater = flags.includes('--without-updater');
+if (flags.some(flag => !['--debug', '--unsigned', '--bundle', '--without-updater'].includes(flag)) ||
+    [debug, unsigned, bundle].filter(Boolean).length > 1 || new Set(flags).size !== flags.length) {
+  throw new Error('Usage: node scripts/android-build.mjs [--debug | --unsigned | --bundle] [--without-updater]');
 }
+// Check for updates lives in GitHubUpdater.java and needs the two permissions marked in
+// AndroidManifest.xml. Google Play does not allow an app to update itself, so a bundle never
+// includes them, and --without-updater leaves them out of an APK as well.
+const updater = !bundle && !withoutUpdater;
+const updaterSource = 'GitHubUpdater.java';
+const updaterPermissions = ['android.permission.INTERNET', 'android.permission.REQUEST_INSTALL_PACKAGES'];
 if (!existsSync(path.join(dist, 'index.html')) || !existsSync(path.join(dist, 'icons/icon-192.png'))) {
   throw new Error('Build the web app and its icons first with npm run build.');
 }
@@ -159,7 +167,7 @@ if (!unsigned && (!existsSync(passPath) || !existsSync(keyPath))) {
 
 const releases = path.join(local, 'releases');
 mkdirSync(releases, { recursive: true, mode: 0o700 });
-const output = path.join(releases, 'offline-chess-' + version +
+const output = path.join(releases, 'offline-chess-' + version + (withoutUpdater ? '-without-updater' : '') +
   (bundle ? '.aab' : (debug ? '-qa' : unsigned ? '-unsigned' : '') + '.apk'));
 const work = mkdtempSync(path.join(local, 'android-build-'));
 try {
@@ -169,8 +177,16 @@ try {
   cpSync(path.join(dist, 'icons/icon-192.png'), path.join(res, 'drawable-nodpi/ic_launcher.png'));
   cpSync(path.join(dist, 'icons/maskable.png'), path.join(res, 'drawable-nodpi/launcher_foreground.png'));
   let manifest = readFileSync(path.join(android, 'AndroidManifest.xml'), 'utf8');
+  const permissionLine = name => new RegExp('^ *<uses-permission android:name="' + name.replaceAll('.', '\\.') + '" */>\\n', 'm');
+  const declared = [...manifest.matchAll(/<uses-permission android:name="([^"]+)"/g)].map(match => match[1]);
+  if (declared.join() !== updaterPermissions.join()) {
+    throw new Error('AndroidManifest.xml should request exactly ' + updaterPermissions.join(' and ') + ', for the updater.');
+  }
+  if (!updater) for (const name of updaterPermissions) manifest = manifest.replace(permissionLine(name), '');
+  // A QA build can be pointed at a test server on the emulator's host for Check for updates.
   if (debug) manifest = manifest.replace('package="' + appId + '"', 'package="' + appId + '.qa"')
-    .replace('<application', '<application android:debuggable="true"');
+    .replace('<application', '<application android:debuggable="true"')
+    .replace('android:usesCleartextTraffic="false"', 'android:usesCleartextTraffic="' + updater + '"');
   const manifestPath = path.join(work, 'AndroidManifest.xml');
   writeFileSync(manifestPath, manifest);
   const resources = path.join(work, 'resources.zip');
@@ -185,8 +201,9 @@ try {
   mkdirSync(classes);
   mkdirSync(dex);
   const sourceDir = path.join(android, 'src', ...appId.split('.'));
-  const sources = readdirSync(sourceDir).filter(name => name.endsWith('.java')).sort(byName)
-    .map(name => path.join(sourceDir, name));
+  const sources = readdirSync(sourceDir).filter(name => name.endsWith('.java') && (updater || name !== updaterSource))
+    .sort(byName).map(name => path.join(sourceDir, name));
+  if (updater && !sources.some(file => path.basename(file) === updaterSource)) throw new Error('Missing ' + updaterSource + '.');
   run(jdk('javac'), ['--release', '8', '-parameters', '-Xlint:-options', '-encoding', 'UTF-8',
     '-classpath', androidJar, '-d', classes, ...sources]);
   const compiled = path.join(work, 'classes.jar');
@@ -237,8 +254,11 @@ try {
     run(androidTool('zipalign'), ['-c', '4', signed]);
     const badging = run(androidTool('aapt'), ['dump', 'badging', signed], { stdio: 'pipe', encoding: 'utf8' });
     const id = debug ? appId + '.qa' : appId;
+    const requested = [...badging.matchAll(/^uses-permission: name='([^']+)'/gm)].map(match => match[1]).sort(byName);
     if (!badging.includes("package: name='" + id + "' versionCode='" + versionCode + "'") ||
-        /^uses-permission/gm.test(badging)) throw new Error('APK package or requested permissions did not match.');
+        requested.join() !== (updater ? updaterPermissions : []).join()) {
+      throw new Error('APK package or requested permissions did not match: ' + (requested.join(', ') || 'none') + '.');
+    }
     renameSync(signed, output);
   }
   console.log(output);

@@ -1,6 +1,6 @@
 # Offline Chess
 
-Free, open-source chess for Android that needs no internet connection. Play four built-in bots, follow a practice rating and review your own moves. The app has no ads, no accounts and no tracking, and it requests no Android permissions.
+Free, open-source chess for Android that needs no internet connection. Play four built-in bots, follow a practice rating and review your own moves. The app has no ads, no accounts and no tracking. The game never goes online; the only network use is an optional Check for updates button.
 
 <p>
   <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" width="130" alt="The board during a game, with the legal moves for one piece marked">
@@ -21,7 +21,7 @@ Free, open-source chess for Android that needs no internet connection. Play four
 
 The installer includes the board, rules, engine, pieces and fonts, so your first game works in airplane mode. You can also copy the APK to a phone over USB and install it from Files.
 
-Install later releases over your existing copy to keep your games. Android removes app data when you uninstall the app or clear its storage. Export a backup from the app before either operation or before moving to another phone. Android and browser installations each have their own local history.
+To update from 1.5.0 on, open **Settings** and tap **Check for updates** under About. If GitHub has a newer release, tap **Download and install**: the app checks the download and Android asks you to confirm. The first time, Android also asks you to let Offline Chess install apps. Your games are kept. You can also install a newer APK from the releases page over your existing copy. Android removes app data when you uninstall the app or clear its storage. Export a backup from the app before either operation or before moving to another phone. Android and browser installations each have their own local history.
 
 ### Check your download
 
@@ -41,7 +41,7 @@ Choose White or Black and a bot level. Tap a piece to see legal destinations. Ca
 
 Tap **Undo** below the board to return to the position before your last move. It also takes back the bot’s reply if one has arrived. You can undo repeatedly during an unfinished game, including after reopening it. When you play Black, the bot’s opening move stays on the board.
 
-Tap the gear in the top right to open **Settings**. **Bot move delay** sets the minimum reply time, with options from no added delay to five seconds. The engine thinks during the wait. **Move animation speed** controls how pieces slide on the board and in replay. Choose Off, Fast, Normal, Slow or System default. System default follows your device’s reduced-motion preference. Unless you choose otherwise, the bot replies after one second and moves animate at Normal speed. **Appearance** switches between Light, Dark and System default, which follows your device and is the default. All three choices are saved on the device. **About**, at the bottom of Settings, shows the version and opens the privacy policy, the license and the third-party notices, all stored inside the app. [Design references](docs/DESIGN.md)
+Tap the gear in the top right to open **Settings**. **Bot move delay** sets the minimum reply time, with options from no added delay to five seconds. The engine thinks during the wait. **Move animation speed** controls how pieces slide on the board and in replay. Choose Off, Fast, Normal, Slow or System default. System default follows your device’s reduced-motion preference. Unless you choose otherwise, the bot replies after one second and moves animate at Normal speed. **Appearance** switches between Light, Dark and System default, which follows your device and is the default. All three choices are saved on the device. **About**, at the bottom of Settings, shows the version, has **Check for updates** in the APK from GitHub, and opens the privacy policy, the license and the third-party notices, all stored inside the app. [Design references](docs/DESIGN.md)
 
 **Saved games**, also in Settings, sets how many finished games keep their moves on this device: the newest 25, 50, 100, 250, 500 or 1,000, or all games. The default is 50. An older game is kept as a summary with its result, opponent, dates, rating change and move-quality totals, so your rating, record, streaks and Trends stay the same, but it can no longer be replayed or exported as PGN. A line under the setting shows how many games and summaries are saved and about how much storage they use. As you finish games, the oldest game with moves becomes a summary, one at a time. If an update, an imported backup or a lower setting would remove the moves of more than one game, Offline Chess asks first and offers to export a backup, keep all games or go ahead.
 
@@ -65,7 +65,7 @@ Open **Stats → Trends** beside Rating history to chart any of 23 metrics over 
 
 ## Privacy
 
-Games, ratings and settings live in on-device storage (IndexedDB). The Android package requests no permissions, which means it has no network access, and it disables Android's cloud backup for its data. A backup or PGN file is written only when you export one, to the location you choose in Android's document picker. Nothing is collected, sent or shared. See the [privacy policy](PRIVACY.md).
+Games, ratings and settings live in on-device storage (IndexedDB). The game never goes online: the WebView that shows it has network loads switched off. The APK from GitHub requests two permissions, network access and installing apps, and uses them only when you tap **Check for updates**, to ask GitHub for the newest release and download it. A build for Google Play leaves out that button and both permissions. The app disables Android's cloud backup for its data. A backup or PGN file is written only when you export one, to the location you choose in Android's document picker. Your games and settings are never collected, sent or shared. See the [privacy policy](PRIVACY.md).
 
 ## Build from source
 

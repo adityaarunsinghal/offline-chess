@@ -1,12 +1,12 @@
 # Offline Chess for Android
 
-The APK includes the chess engine, rules, board, artwork and fonts. Open it for the first time in airplane mode and start a game. Android supplies the System WebView and the Files picker. The package requests no Android permissions.
+The APK includes the chess engine, rules, board, artwork and fonts. Open it for the first time in airplane mode and start a game. Android supplies the System WebView and the Files picker. The game needs no network. The APK requests two permissions, `INTERNET` and `REQUEST_INSTALL_PACKAGES`, which only [Check for updates](#check-for-updates) uses.
 
 ## Install or update
 
 Download **offline-chess.apk** from the project's [latest GitHub release](https://github.com/adityaarunsinghal/offline-chess/releases/latest), or copy the APK to the phone over USB. Open the file in Downloads, allow installation from that source if Android asks, and tap **Install**. Open **Offline Chess** from the launcher.
 
-To update, open the next release's APK and choose **Update**. The package ID, app origin and signing identity stay consistent across official releases. Android retains the app's database for an in-place update. Keep your existing installation if Android rejects an update because its signature differs.
+To update from 1.5.0 on, tap **Settings → About → Check for updates**, or open the next release's APK and choose **Update**. The package ID, app origin and signing identity stay consistent across official releases. Android retains the app's database for an in-place update. Keep your existing installation if Android rejects an update because its signature differs.
 
 For a portable copy, export a JSON backup inside the app, choose a folder such as **Downloads** in the Android picker, then tap **Save**. To restore, use the app's import control and choose that file. Exports contain the active game and archive. Uninstalling the app or clearing its storage removes its private database. Individual games can also be exported as PGN for other chess software.
 
@@ -20,7 +20,7 @@ npm run build
 npm run android
 ```
 
-The release APK appears in `.local/releases/offline-chess-<version>.apk`. To package without signing, for a store or a reproducibility check that applies its own signature, run `npm run android -- --unsigned`. That build needs no signing key and writes `offline-chess-<version>-unsigned.apk`. The script compiles the native Activity, bundles the current `dist/`, aligns and signs the APK, and checks its signature, package ID and requested permissions. Run the web build again after changing the game.
+The release APK appears in `.local/releases/offline-chess-<version>.apk`. To package without signing, for a store or a reproducibility check that applies its own signature, run `npm run android -- --unsigned`. That build needs no signing key and writes `offline-chess-<version>-unsigned.apk`. The script compiles the native Activity, bundles the current `dist/`, aligns and signs the APK, and checks its signature, package ID and requested permissions. Add `--without-updater` for an APK without Check for updates and without permissions (`offline-chess-<version>-without-updater.apk`). Run the web build again after changing the game.
 
 A build on your own machine is for development and testing. The official APK comes from the reproducible build below.
 
@@ -30,9 +30,27 @@ From Android 15 the system draws an app that targets API 35 or later edge to edg
 
 The app was named Pocket Chess through release 1.2.0 and used the application ID `io.pocketchess.offline`. Android treats Offline Chess as a different app, so it installs beside Pocket Chess and starts with an empty record. A backup exported from Pocket Chess imports into Offline Chess. The signing key file and alias, the `POCKET_CHESS_SIGNING_DIR` variable, and the database, cache, preference and backup-format identifiers keep the earlier name. Renaming the backup format would stop those exported files from importing, and renaming the others would strand the saved games of a browser install.
 
+## Check for updates
+
+The APK published on GitHub updates itself once the person asks. **Settings → About → Check for updates** asks the GitHub API for the latest release of this repository. If its tag `v<version>` gives a higher version code than the installed one, the page offers **Download and install**, and **What's new**, which opens the release page in the browser.
+
+`GitHubUpdater.java` does the work, and it is the only code in the app that opens a network connection.
+
+1. It downloads `offline-chess.apk` from that release over HTTPS, at most 64 MB, and requires the size and the SHA-256 that GitHub's API reports for the asset.
+2. It reads the downloaded package and requires the same application ID, a higher version code and the same signing certificate as the installed app.
+3. It hands the file to Android through a `PackageInstaller` session that requires the person's confirmation. The first time, the page explains that Android must allow Offline Chess to install apps, opens that setting, and carries on when the person comes back.
+
+Android checks the signature again when it installs and refuses an update signed by another key. The WebView and its service workers keep `setBlockNetworkLoads(true)`, so the page cannot reach the network although the APK holds the Internet permission. Nothing is checked in the background.
+
+This works only while every release is tagged `v<major>.<minor>.<patch>`, is neither a draft nor a prerelease, and carries the APK as an asset named exactly `offline-chess.apk`. Installs of 1.4.0 and earlier have no button; they update by installing the APK.
+
+Google Play does not allow an app to update itself: "An app distributed via Google Play may not modify, replace, or update itself using any method other than Google Play's update mechanism" ([Device and Network Abuse](https://support.google.com/googleplay/android-developer/answer/16559646)). `npm run android -- --bundle` therefore builds without `GitHubUpdater.java` and without the two `<uses-permission>` lines, and the page then shows no button and says the app has no network access. `--without-updater` does the same for an APK. To remove the feature from every build, delete `GitHubUpdater.java`, `src/updates.js` and `src/updates.css`, the two marked lines in `AndroidManifest.xml`, and the lines in `src/about.js` that use `updates.js`.
+
+A QA build (`npm run android -- --debug`) started with the string extra `updateSource` asks that address instead of GitHub and allows plain HTTP, so an emulator can be served test releases. Release builds ignore the extra.
+
 ## Google Play
 
-Google Play takes an Android App Bundle instead of an APK. Build one from the same sources and the same signing directory.
+Google Play takes an Android App Bundle instead of an APK. The bundle leaves out [Check for updates](#check-for-updates) and requests no permissions. Build one from the same sources and the same signing directory.
 
 ```sh
 npm ci
@@ -86,7 +104,7 @@ Increment the numeric `major.minor.patch` version in the package and lockfile fo
 
 ## Publish a release
 
-Tag the release commit as `v<version>`. From a clean checkout of that tag, build the unsigned APK in the container, sign that file on the host, verify the signed file against the source, and attach it to the GitHub release under the fixed name `offline-chess.apk`. The fixed name keeps the README's download link pointing at the newest version.
+Tag the release commit as `v<version>`. From a clean checkout of that tag, build the unsigned APK in the container, sign that file on the host, verify the signed file against the source, and attach it to the GitHub release under the fixed name `offline-chess.apk`. The fixed name keeps the README's download link pointing at the newest version, and Check for updates in every installed copy looks for exactly that name and a `v<version>` tag.
 
 ```sh
 npm ci && npm run build && npm test && npm run test:browser

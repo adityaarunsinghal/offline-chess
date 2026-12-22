@@ -14,9 +14,10 @@ Include the app version, your Android and Android System WebView versions, and t
 
 - Backup files. A crafted JSON backup that a player is persuaded to import must not run code, corrupt other data, or make the app unusable.
 - The Android wrapper: the WebView configuration, the file picker bridge and the asset loader.
+- Check for updates (`GitHubUpdater.java`): anything that makes the app install something other than a newer official release signed with the certificate below, or go online without a tap.
 - The build and release scripts in this repository.
 
-The app requests no Android permissions and makes no network connections. A finding that depends on a modified APK or on another app already running with elevated privileges is out of scope.
+The app opens network connections only from Check for updates, after a tap, to GitHub. A finding that depends on a modified APK or on another app already running with elevated privileges is out of scope.
 
 ## Verify a release
 

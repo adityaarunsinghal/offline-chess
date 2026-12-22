@@ -4,7 +4,7 @@ import { defineConfig } from 'vite';
 const read = file => readFileSync(new URL(file, import.meta.url), 'utf8');
 const { version } = JSON.parse(read('./package.json'));
 
-// The app has no network access, so it carries its own license and privacy policy as text
+// The game never goes online, so the app carries its own license and privacy policy as text
 // it can show offline. Both are served from the repository's single copy.
 const legalTexts = { '/licenses/GPL-3.0.txt': './LICENSE', '/licenses/privacy.txt': './PRIVACY.md' };
 function bundleLegalTexts() {

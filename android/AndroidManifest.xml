@@ -2,6 +2,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.adityasinghal.offlinechess">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
+    <!-- Only Check for updates (GitHubUpdater.java) uses these, after the person taps it. The game
+         itself never goes online: its WebView blocks network loads. The Google Play bundle and
+         npm run android with the without-updater flag leave out GitHubUpdater and these two lines. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <application
         android:label="Offline Chess"
         android:icon="@drawable/ic_launcher"

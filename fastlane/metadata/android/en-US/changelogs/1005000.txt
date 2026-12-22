@@ -1,0 +1,2 @@
+• Check for updates: Settings → About asks GitHub for a newer version, downloads it when you tap Download and install, checks it, and lets Android install it over your copy. Your games are kept
+• For this alone the app now requests two permissions, network access and installing apps. The game itself still never goes online, and nothing is checked unless you tap

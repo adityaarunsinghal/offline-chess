@@ -8,6 +8,8 @@ While castling is legal, the king's square carries a small ring; with the king c
 
 A pawn that reaches the last rank chooses its new piece on the board. The queen, rook, bishop and knight stand in a strip on the file it arrives on, the queen on the promotion square and marked like a chosen square, while the rest of the board dims. Each is named and is never smaller than a 48 px fingertip, so on a small phone the strip is a little wider than its file and stops at the board's edge.
 
+Check for updates sits under About, beside the version it compares. It is one button whose label follows the step, from Check for updates to Download and install to Install update, with a status line under it, so focus stays on the same control while the update moves on and a screen reader hears each step. The button turns into the primary colour only when the next tap installs something.
+
 - The National Park Service’s account of the Unigrid brochure system shows how a shared grid can organize a dominant map, small captions and long passages of text. Offline Chess follows that hierarchy with the board, coordinates and a ruled three-column score sheet. Locally bundled Barlow Condensed Bold gives short headings weight within a narrow phone screen. DM Sans carries longer instructions. [A Brief History of the Unigrid](https://www.nps.gov/subjects/hfc/a-brief-history-of-the-unigrid.htm)
 - The DGT3000 championship clock pairs the players’ displays above its compact control row. Offline Chess borrows that grouping for the player names, ratings and side indicators. The active turn and recorded move number supply the game information on screen. [DGT3000 championship clock](https://www.digitalgametechnology.com/products/chess-clocks/dgt3000-fide-approved)
 
