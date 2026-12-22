@@ -1,6 +1,6 @@
 Staunton Pieces · Wood render set
 James Clarke · https://github.com/clarkerubber/Staunton-Pieces
-Based on the Renders/Wood/Scaled PNG files, resized and converted to WebP. The black pieces use a darker wood tone.
+Rendered from the Source/Staunton models with maple and walnut finishes and a camera 12 degrees above the board. The king’s cross and queen’s crown are accentuated for small screens.
 
 The MIT License (MIT)
 
