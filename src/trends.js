@@ -72,14 +72,23 @@ function chronologicalArchive(games) {
     streak = game.result === 'win' ? streak + 1 : 0;
     bestStreak = Math.max(bestStreak, streak);
     return {
-      game, day: dayNumber(game.endedAt), weekday: String(new Date(game.endedAt).getDay()),
+      game, gameNumber: index + 1, day: dayNumber(game.endedAt), weekday: String(new Date(game.endedAt).getDay()),
       opening: openingKey(game), moves: playerMoveCount(game),
       rating, change, peak, streak, bestStreak, placement: Math.max(0, PLACEMENT_GAMES - index - 1),
     };
   });
 }
 
-function makeBuckets(first, last) {
+function emptyBucket(start, end) {
+  return {
+    start, end, games: 0, wins: 0, draws: 0, losses: 0, change: 0, moves: 0, activeDays: 0,
+    best: 0, good: 0, miss: 0, forced: 0, analyzed: 0, decisions: 0,
+  };
+}
+
+function dateBuckets(entries, period, now) {
+  const last = period === null ? entries.at(-1)?.day ?? dayNumber(now) : dayNumber(now);
+  const first = period === null ? entries[0]?.day ?? last : last - period + 1;
   const days = last - first + 1;
   const step = days <= 60 ? 'day' : days <= 365 ? 'week' : days <= 1826 ? 'month' : 'year';
   const yearsPerBucket = Math.max(1, Math.ceil(days / (365.25 * 40)));
@@ -95,13 +104,21 @@ function makeBuckets(first, last) {
     }
     // The latest importable JS date has no representable following month/year.
     const end = Number.isFinite(next) ? Math.min(last, next - 1) : last;
-    buckets.push({
-      start, end, games: 0, wins: 0, draws: 0, losses: 0, change: 0, moves: 0, activeDays: 0,
-      best: 0, good: 0, miss: 0, forced: 0, analyzed: 0, decisions: 0,
-    });
+    buckets.push(emptyBucket(start, end));
     start = end + 1;
   }
-  return { buckets, step, yearsPerBucket };
+  return { first, last, buckets, step, yearsPerBucket };
+}
+
+function gameBuckets(total, limit) {
+  const count = Number.isInteger(limit) && limit > 0 ? Math.min(total, limit) : total;
+  const first = total - count + 1;
+  const gamesPerBucket = Math.max(1, Math.ceil(count / 60));
+  const buckets = [];
+  for (let start = first; start <= total; start += gamesPerBucket) {
+    buckets.push(emptyBucket(start, Math.min(start + gamesPerBucket - 1, total)));
+  }
+  return { first: count ? first : null, last: total || null, buckets, step: 'game', gamesPerBucket };
 }
 
 function matches(entry, filters) {
@@ -125,17 +142,20 @@ function measure(bucket, metric, lastGame) {
   return bucket[metric];
 }
 
-function aggregate(entries, { metric = 'rating', days = 30, now = Date.now(), filters = {}, qualityStore } = {}) {
-  const last = days === null ? entries.at(-1)?.day ?? dayNumber(now) : dayNumber(now);
-  const first = days === null ? entries[0]?.day ?? last : last - days + 1;
-  const { buckets, step, yearsPerBucket } = makeBuckets(first, last);
+function aggregate(entries, {
+  metric = 'rating', axis = 'date', days = 30, gameLimit = null, now = Date.now(), filters = {}, qualityStore,
+} = {}) {
+  const byGame = axis === 'game';
+  const series = byGame ? gameBuckets(entries.length, gameLimit) : dateBuckets(entries, days, now);
+  const coordinate = byGame ? 'gameNumber' : 'day';
   const snapshot = snapshotMetrics.has(metric);
-  let pos = 0, lastGame = null, games = 0, moves = 0, analyzed = 0, warning = '';
-  while (pos < entries.length && entries[pos].day < first) lastGame = entries[pos++];
+  let pos = byGame ? (series.first ?? 1) - 1 : 0;
+  let lastGame = null, games = 0, moves = 0, analyzed = 0, warning = '';
+  while (pos < entries.length && entries[pos][coordinate] < series.first) lastGame = entries[pos++];
 
-  for (const bucket of buckets) {
+  for (const bucket of series.buckets) {
     let lastActive = null;
-    while (pos < entries.length && entries[pos].day <= bucket.end) {
+    while (pos < entries.length && entries[pos][coordinate] <= bucket.end) {
       const entry = entries[pos++];
       lastGame = entry;
       if (!snapshot && !matches(entry, filters)) continue;
@@ -155,12 +175,13 @@ function aggregate(entries, { metric = 'rating', days = 30, now = Date.now(), fi
         }
       }
     }
-    bucket.value = measure(bucket, metric, lastGame);
+    // A numbered game excluded by the filters has no observation for this series.
+    bucket.value = byGame && !bucket.games ? null : measure(bucket, metric, lastGame);
     games += bucket.games;
     moves += bucket.moves;
     analyzed += bucket.analyzed;
   }
-  return { metric, first, last, buckets, step, yearsPerBucket, games, moves, analyzed, warning };
+  return { metric, axis, ...series, games, moves, analyzed, warning };
 }
 
 const orderedArchives = new WeakMap();
@@ -187,6 +208,29 @@ function button(className, label, click) {
   result.type = 'button';
   result.addEventListener('click', click);
   return result;
+}
+
+const trendAxis = {
+  key: 'trend-axis', options: [['date', 'Date'], ['game', 'Game number']], defaultValue: 'date',
+};
+const trendGameRange = {
+  key: 'trend-game-range', options: [['10', 'Last 10'], ['30', 'Last 30'], ['all', 'All games']], defaultValue: 'all',
+};
+
+function choiceButtons(label, setting, selected, choose) {
+  const group = element('div', 'pc-period-picker');
+  group.setAttribute('role', 'group');
+  group.setAttribute('aria-label', label);
+  for (const [value, text] of setting.options) {
+    const control = button('pc-period-control', text, () => {
+      for (const item of group.children) item.setAttribute('aria-pressed', String(item === control));
+      savePreference(setting, value);
+      choose(value);
+    });
+    control.setAttribute('aria-pressed', String(value === selected));
+    group.append(control);
+  }
+  return group;
 }
 
 function option(key, name) {
@@ -238,6 +282,21 @@ function dateLabel(bucket) {
   return dateWithYear.formatRange(start, end);
 }
 
+function bucketLabel(bucket, byGame) {
+  if (!byGame) return dateLabel(bucket);
+  if (bucket.start === bucket.end) return 'Game ' + numbers.format(bucket.start);
+  return 'Games ' + numbers.format(bucket.start) + '–' + numbers.format(bucket.end);
+}
+
+function endpointLabel(trend, coordinate) {
+  if (trend.axis === 'game') return 'Game ' + numbers.format(coordinate);
+  const date = new Date(coordinate * DAY);
+  if (trend.step === 'year') return String(date.getUTCFullYear());
+  if (trend.step === 'month') return monthWithYear.format(date);
+  const sameYear = new Date(trend.first * DAY).getUTCFullYear() === new Date(trend.last * DAY).getUTCFullYear();
+  return (sameYear ? monthDay : dateWithYear).format(date);
+}
+
 function count(value, singular, plural = singular + 's') {
   return numbers.format(value) + ' ' + (Math.abs(value) === 1 ? singular : plural);
 }
@@ -285,10 +344,16 @@ function svgNode(tag, attrs) {
 
 function drawGraph(chart, trend, initialIndex, onSelect) {
   const { buckets, metric } = trend;
+  const byGame = trend.axis === 'game';
+  const gameSpan = trend.last - trend.first + 1;
   const [min, max] = axisRange(trend);
   const unit = metrics[metric][2];
   const line = snapshotMetrics.has(metric) || unit === '%' || metric === 'movesPerGame';
-  const x = index => 100 * (index + .5) / buckets.length;
+  const x = index => {
+    if (!byGame) return 100 * (index + .5) / buckets.length;
+    const { start, end } = buckets[index];
+    return 100 * ((start + end) / 2 - trend.first + .5) / gameSpan;
+  };
   const y = value => 100 - 100 * (value - min) / (max - min);
 
   const frame = element('div', 'pc-trend-frame');
@@ -299,9 +364,9 @@ function drawGraph(chart, trend, initialIndex, onSelect) {
   const plot = element('div', 'pc-trend-plot');
   plot.tabIndex = 0;
   plot.setAttribute('role', 'slider');
-  plot.setAttribute('aria-label', metrics[metric][0] + ' by date');
-  plot.setAttribute('aria-valuemin', '1');
-  plot.setAttribute('aria-valuemax', String(buckets.length));
+  plot.setAttribute('aria-label', metrics[metric][0] + (byGame ? ' by game number' : ' by date'));
+  plot.setAttribute('aria-valuemin', String(byGame ? buckets[0].end : 1));
+  plot.setAttribute('aria-valuemax', String(byGame ? trend.last : buckets.length));
   const svg = svgNode('svg', { viewBox: '0 0 100 100', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
   let path = '', penDown = false;
   for (const [index, bucket] of buckets.entries()) {
@@ -318,7 +383,7 @@ function drawGraph(chart, trend, initialIndex, onSelect) {
       point.style.top = cy + '%';
       plot.append(point);
     } else {
-      const w = Math.min(60 / buckets.length, 7);
+      const w = Math.min(byGame ? 60 * (bucket.end - bucket.start + 1) / gameSpan : 60 / buckets.length, 7);
       svg.append(svgNode('rect', { x: cx - w / 2, y: Math.min(cy, y(0)), width: w, height: Math.abs(y(0) - cy) }));
       if (!bucket.value) {
         svg.append(svgNode('path', { d: 'M ' + (cx - w / 2) + ' ' + cy + ' h ' + w, 'vector-effect': 'non-scaling-stroke' }));
@@ -330,14 +395,8 @@ function drawGraph(chart, trend, initialIndex, onSelect) {
   const cursor = element('span', 'pc-trend-cursor');
   plot.append(cursor);
   const dates = element('div', 'pc-trend-dates');
-  const first = new Date(trend.first * DAY), last = new Date(trend.last * DAY);
-  const axisDate = date => {
-    if (trend.step === 'year') return String(date.getUTCFullYear());
-    if (trend.step === 'month') return monthWithYear.format(date);
-    return (first.getUTCFullYear() === last.getUTCFullYear() ? monthDay : dateWithYear).format(date);
-  };
-  dates.append(element('span', '', axisDate(first)));
-  if (buckets.length > 1) dates.append(element('span', '', axisDate(last)));
+  dates.append(element('span', '', endpointLabel(trend, trend.first)));
+  if (buckets.length > 1) dates.append(element('span', '', endpointLabel(trend, trend.last)));
   frame.append(axis, plot, dates);
   const readout = element('div', 'pc-trend-readout');
   const information = element('div', 'pc-trend-reading');
@@ -349,8 +408,9 @@ function drawGraph(chart, trend, initialIndex, onSelect) {
   information.append(date, value, note);
   const stepBack = button('pc-trend-step', '‹', () => inspect(active - 1));
   const stepNext = button('pc-trend-step', '›', () => inspect(active + 1));
-  stepBack.setAttribute('aria-label', 'Previous date');
-  stepNext.setAttribute('aria-label', 'Next date');
+  const stepName = byGame ? (trend.gamesPerBucket > 1 ? 'game group' : 'game') : 'date';
+  stepBack.setAttribute('aria-label', 'Previous ' + stepName);
+  stepNext.setAttribute('aria-label', 'Next ' + stepName);
   readout.append(information, stepBack, stepNext);
   chart.replaceChildren(frame, readout);
 
@@ -358,13 +418,13 @@ function drawGraph(chart, trend, initialIndex, onSelect) {
   function inspect(index) {
     active = Math.min(buckets.length - 1, Math.max(0, index));
     const bucket = buckets[active];
-    date.textContent = dateLabel(bucket);
+    date.textContent = bucketLabel(bucket, byGame);
     value.textContent = formatValue(bucket.value, metric);
     note.textContent = qualityMetrics.has(metric) && bucket.moves
       ? count(bucket.analyzed, 'move') + ' analyzed of ' + numbers.format(bucket.moves)
       : count(bucket.games, 'completed game');
-    if (bucket.value === null) note.textContent = unknownReason(metric, bucket);
-    plot.setAttribute('aria-valuenow', String(active + 1));
+    if (bucket.value === null) note.textContent = byGame && !bucket.games ? 'No matching games' : unknownReason(metric, bucket);
+    plot.setAttribute('aria-valuenow', String(byGame ? bucket.end : active + 1));
     plot.setAttribute('aria-valuetext', date.textContent + ', ' + value.textContent + ', ' + note.textContent);
     cursor.style.left = x(active) + '%';
     setDisabledStates([stepBack, stepNext], [active === 0, active === buckets.length - 1], plot);
@@ -373,7 +433,11 @@ function drawGraph(chart, trend, initialIndex, onSelect) {
 
   plot.addEventListener('click', event => {
     const rect = plot.getBoundingClientRect();
-    inspect(Math.floor((event.clientX - rect.left) / rect.width * buckets.length));
+    const fraction = (event.clientX - rect.left) / rect.width;
+    if (byGame) {
+      const gameNumber = Math.min(trend.last, trend.first + Math.floor(fraction * gameSpan));
+      inspect(buckets.findIndex(bucket => bucket.end >= gameNumber));
+    } else inspect(Math.floor(fraction * buckets.length));
   });
   plot.addEventListener('keydown', event => {
     const destination = { ArrowLeft: active - 1, ArrowDown: active - 1, ArrowRight: active + 1, ArrowUp: active + 1, Home: 0, End: buckets.length - 1 };
@@ -389,7 +453,8 @@ export function renderTrends(container, state, qualityStore) {
   const settings = element('div', 'pc-trend-settings');
   let entries = chronologicalArchive(state.games);
   let metric = readPreference(trendStatistic), period = readPreference(trendPeriod);
-  let selectedDay = null, availableOptions;
+  let axis = readPreference(trendAxis), gameRange = readPreference(trendGameRange);
+  let selectedPosition = null, availableOptions;
   const filters = {};
   const metricField = selectField('Statistic', key => {
     metric = key;
@@ -404,18 +469,25 @@ export function renderTrends(container, state, qualityStore) {
   }
   metricField.control.value = metric;
   metricField.syncLabel();
-  const picker = element('div', 'pc-period-picker');
-  picker.setAttribute('role', 'group');
-  picker.setAttribute('aria-label', 'Trend period');
-  for (const [value, label] of periodOptions) {
-    picker.append(button('pc-period-control', label, () => {
-      period = value;
-      savePreference(trendPeriod, value);
-      selectedDay = null;
-      render();
-    }));
+  function resetPosition() {
+    selectedPosition = null;
+    render();
   }
-  settings.append(metricField.field, picker);
+  const axisField = element('div', 'pc-trend-field');
+  axisField.append(element('span', 'pc-trend-field-label', 'X-axis'),
+    choiceButtons('X-axis', trendAxis, axis, value => {
+      axis = value;
+      resetPosition();
+    }));
+  const datePicker = choiceButtons('Trend period', trendPeriod, period, value => {
+    period = value;
+    resetPosition();
+  });
+  const gamePicker = choiceButtons('Game range', trendGameRange, gameRange, value => {
+    gameRange = value;
+    resetPosition();
+  });
+  settings.append(metricField.field, axisField, datePicker, gamePicker);
 
   const filterBox = element('details', 'pc-trend-filters');
   const filterToggle = element('summary', 'pc-trend-toggle', 'Game filters');
@@ -430,8 +502,7 @@ export function renderTrends(container, state, qualityStore) {
     controls[key] = selectField(label, value => {
       filters[key] = value;
       savePreference(filterSettings[key], value);
-      selectedDay = null;
-      render();
+      resetPosition();
     });
     controls[key].control.append(option('', all));
     controls[key].syncLabel();
@@ -466,7 +537,11 @@ export function renderTrends(container, state, qualityStore) {
   function render(qualityRefresh = false) {
     const allRecord = snapshotMetrics.has(metric);
     if (!allRecord) refreshOptions();
-    const trend = aggregate(entries, { metric, days: periodDays(period), filters, qualityStore });
+    const byGame = axis === 'game';
+    datePicker.hidden = byGame;
+    gamePicker.hidden = !byGame;
+    const gameLimit = gameRange === 'all' ? null : Number(gameRange);
+    const trend = aggregate(entries, { metric, axis, gameLimit, days: periodDays(period), filters, qualityStore });
     if (qualityRefresh && visibleTrend?.first === trend.first && visibleTrend.last === trend.last && visibleTrend.warning === trend.warning &&
         trend.buckets.every((point, i) => point.analyzed === visibleTrend.buckets[i].analyzed && point.value === visibleTrend.buckets[i].value)) return;
     visibleTrend = trend;
@@ -475,29 +550,39 @@ export function renderTrends(container, state, qualityStore) {
     const activeFilters = Object.values(filters).filter(Boolean).length;
     filterBox.hidden = allRecord;
     filterToggle.textContent = activeFilters ? 'Game filters (' + activeFilters + ')' : 'Game filters';
-    for (const [index, [value]] of periodOptions.entries()) picker.children[index].setAttribute('aria-pressed', String(value === period));
-    const cadence = { day: 'Daily', week: 'Weekly', month: 'Monthly', year: trend.yearsPerBucket > 1 ? trend.yearsPerBucket + '-year intervals' : 'Yearly' }[trend.step];
+    const cadence = {
+      day: 'Daily', week: 'Weekly', month: 'Monthly',
+      year: trend.yearsPerBucket > 1 ? trend.yearsPerBucket + '-year intervals' : 'Yearly',
+      game: trend.gamesPerBucket > 1 ? 'Groups of ' + numbers.format(trend.gamesPerBucket) + ' games' : 'Per game',
+    }[trend.step];
     scope.textContent = cadence + ' · ' + count(trend.games, 'game');
     if (qualityMetrics.has(metric)) scope.textContent += ' · ' + numbers.format(trend.analyzed) + '/' + count(trend.moves, 'move') + ' analyzed';
-    definition.textContent = metrics[metric][1];
+    const gameDefinition = {
+      rating: 'Your practice rating after each game.',
+      peak: 'Your highest practice rating up to each game, including the ' + STARTING_RATING + ' you start with.',
+      games: 'Completed games in the selection.',
+      streak: 'Consecutive wins up to each game.',
+      bestStreak: 'Your longest run of consecutive wins up to each game.',
+    };
+    definition.textContent = (byGame && gameDefinition[metric]) || metrics[metric][1];
     if (allRecord && activeFilters) definition.textContent += ' Includes all opponents, colors and openings.';
     if (!entries.length || (!trend.games && !allRecord) || trend.buckets.every(point => point.value === null)) {
       const noMatches = !trend.games;
       const title = !entries.length ? 'No completed games yet' : noMatches ? 'No games in this selection'
         : !trend.moves ? 'No player moves' : trend.analyzed ? 'No analyzed choices' : 'No moves analyzed yet';
       const detail = !entries.length ? 'Finish a game to start your history.' : noMatches
-        ? 'Try a different date range' + (allRecord || !activeFilters ? '.' : ' or game filter.')
+        ? 'Try a different ' + (byGame ? 'game range' : 'date range') + (allRecord || !activeFilters ? '.' : ' or game filter.')
         : !trend.moves ? 'These games ended before your first move.' : trend.analyzed
           ? 'The analyzed moves were forced.' : trend.warning ? '' : 'This graph fills in as your archived moves are analyzed.';
       chart.replaceChildren(element('div', 'pc-trend-empty'));
       chart.firstChild.append(element('h3', 'pc-insights-heading', title), element('p', 'pc-insights-note', detail));
       return;
     }
-    let index = selectedDay === null ? -1 : trend.buckets.findIndex(b => b.start <= selectedDay && b.end >= selectedDay);
+    let index = selectedPosition === null ? -1 : trend.buckets.findIndex(b => b.start <= selectedPosition && b.end >= selectedPosition);
     if (index < 0) index = trend.buckets.findLastIndex(b => b.games);
     if (index < 0) index = trend.buckets.length - 1;
     const focusLabel = chart.contains(document.activeElement) ? document.activeElement.getAttribute('aria-label') : null;
-    drawGraph(chart, trend, index, day => { selectedDay = day; });
+    drawGraph(chart, trend, index, position => { selectedPosition = position; });
     if (focusLabel) {
       // A redraw can leave the stepper that had focus disabled. Keep focus in the chart.
       const target = [...chart.querySelectorAll('[aria-label]')].find(node => node.getAttribute('aria-label') === focusLabel);

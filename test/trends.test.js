@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildTrend } from '../src/trends.js';
-import { getStats } from '../src/model.js';
+import { buildTrend, trendMetrics } from '../src/trends.js';
+import { getStats, STARTING_RATING, summarizeGame } from '../src/model.js';
 
 const at = (d, h = 12) => new Date(2026, 11, d, h).getTime();
 const club = { id: 'club', name: 'Club', rating: 1250 };
@@ -81,4 +81,95 @@ test('the peak series counts the starting rating, matches Stats, and follows the
     const lastValue = buildTrend(played, { metric: 'peak', days: null }).buckets.at(-1).value;
     assert.equal(lastValue, getStats({ games: played }).peakRating);
   }
+});
+
+test('every statistic distinguishes same-day games, including finish-time ties and a retained summary', () => {
+  const win = game(at(20, 9));
+  const draw = { ...game(at(20, 9), 'draw', 'b'), id: 'same-time' };
+  const loss = game(at(20, 18), 'loss', 'w', []);
+  const reviews = new Map([
+    [win.id, { method: 'test', best: 1, good: 0, miss: 0, forced: 0 }],
+    [draw.id, { method: 'test', best: 0, good: 0, miss: 0, forced: 1 }],
+  ]);
+  const qualityStore = { summary(record) {
+    const review = record.review ?? reviews.get(record.id);
+    if (!review) return null;
+    const decisions = review.best + review.good + review.miss;
+    return { ...review, decisions, analyzed: decisions + review.forced };
+  } };
+  // The archive rates the loss first. Its late finish puts it last on the chart.
+  const full = [loss, win, draw];
+  const retained = [loss, win, summarizeGame(draw, reviews.get(draw.id))];
+  const history = getStats({ games: full }).ratingHistory;
+  const ratings = [history[1].rating, history[2].rating, history[0].rating];
+  const expected = {
+    rating: ratings, peak: ratings.map((_, i) => Math.max(STARTING_RATING, ...ratings.slice(0, i + 1))),
+    change: [history[1].change, history[2].change, history[0].change], placement: [9, 8, 7],
+    games: [1, 1, 1], wins: [1, 0, 0], draws: [0, 1, 0], losses: [0, 0, 1],
+    winRate: [100, 0, 0], scoreRate: [100, 50, 0], streak: [1, 0, 0], bestStreak: [1, 1, 1],
+    activeDays: [1, 1, 1], moves: [2, 1, 0], movesPerGame: [2, 1, 0],
+    best: [1, 0, null], good: [0, 0, null], miss: [0, 0, null], forced: [0, 1, null],
+    bestRate: [100, null, null], goodRate: [0, null, null], missRate: [0, null, null], coverage: [50, 100, null],
+  };
+  assert.deepEqual(Object.keys(expected).sort(), [...trendMetrics].sort());
+  for (const [metric, values] of Object.entries(expected)) {
+    const options = { metric, axis: 'game', qualityStore };
+    const trend = buildTrend(full, options);
+    assert.equal(trend.axis, 'game');
+    assert.equal(trend.step, 'game');
+    assert.equal(trend.gamesPerBucket, 1);
+    assert.deepEqual([trend.first, trend.last], [1, 3]);
+    assert.deepEqual(trend.buckets.map(b => [b.start, b.end]), [[1, 1], [2, 2], [3, 3]]);
+    assert.deepEqual(trend.buckets.map(b => b.value), values, metric);
+    assert.deepEqual(buildTrend(retained, options), trend, metric);
+  }
+});
+
+test('game windows keep absolute numbers, apply intersecting filters after windowing, and retain full-history snapshots', () => {
+  const games = Array.from({ length: 12 }, (_, i) => game(at(1 + i), 'win', 'b'));
+  games[9] = game(at(10), 'draw', 'b', undefined, expert);
+  games[11] = game(at(12), 'loss');
+  const options = { axis: 'game', gameLimit: 10, filters: { opponent: 'club', color: 'b', opening: 'e2e4 c7c5', weekday: String(new Date(at(11)).getDay()) } };
+  const trend = buildTrend(games, { ...options, metric: 'losses' });
+  assert.deepEqual([trend.first, trend.last, trend.games, trend.moves], [3, 12, 2, 2]);
+  assert.deepEqual(trend.buckets.filter(b => b.value !== null).map(b => [b.start, b.value]), [[4, 0], [11, 0]]);
+  assert.deepEqual(buildTrend(games, { ...options, metric: 'streak' }).buckets.map(b => b.value),
+    [3, 4, 5, 6, 7, 8, 9, 0, 1, 0]);
+  assert.deepEqual(buildTrend(games, { ...options, metric: 'bestStreak' }).buckets.map(b => b.value),
+    [3, 4, 5, 6, 7, 8, 9, 9, 9, 9]);
+  const read = [];
+  const qualityStore = { summary(record) {
+    read.push(record.id);
+    return { best: 0, good: 1, miss: 0, forced: 0, analyzed: 1, decisions: 1, warning: 'Analysis warning' };
+  } };
+  const quality = buildTrend(games, { ...options, metric: 'goodRate', qualityStore });
+  assert.deepEqual(read, [games[3].id, games[10].id]);
+  assert.equal(quality.warning, 'Analysis warning');
+  assert.equal(quality.analyzed, 2);
+  assert.deepEqual(quality.buckets.filter(b => b.value !== null).map(b => [b.start, b.value]), [[4, 100], [11, 100]]);
+});
+
+test('long game ranges group contiguous numbers and count distinct local dates within each group', () => {
+  const games = Array.from({ length: 183 }, (_, i) => game(at(1 + Math.floor(i / 5)) + i, i % 2 ? 'loss' : 'win'));
+  const options = { axis: 'game', gameLimit: 174 };
+  const trend = buildTrend(games, { ...options, metric: 'activeDays' });
+  const history = getStats({ games }).ratingHistory;
+  const ratings = buildTrend(games, { ...options, metric: 'rating' });
+  assert.deepEqual([trend.first, trend.last, trend.games, trend.gamesPerBucket], [10, 183, 174, 3]);
+  assert.ok(trend.buckets.length <= 60);
+  let next = trend.first;
+  for (const [i, bucket] of trend.buckets.entries()) {
+    assert.equal(bucket.start, next);
+    assert.equal(bucket.end, Math.min(next + trend.gamesPerBucket - 1, trend.last));
+    assert.equal(bucket.games, bucket.end - bucket.start + 1);
+    const dates = games.slice(bucket.start - 1, bucket.end).map(g => new Date(g.endedAt).toDateString());
+    assert.equal(bucket.value, new Set(dates).size);
+    assert.equal(ratings.buckets[i].value, history[bucket.end - 1].rating);
+    next = bucket.end + 1;
+  }
+  assert.equal(next, trend.last + 1);
+  const all = buildTrend(games, { axis: 'game', metric: 'games' });
+  assert.deepEqual([all.first, all.last, all.buckets.at(-1).games], [1, 183, 3]);
+  const empty = buildTrend([], options);
+  assert.deepEqual([empty.first, empty.last, empty.games, empty.buckets], [null, null, 0, []]);
 });

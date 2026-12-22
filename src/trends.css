@@ -14,6 +14,8 @@
   gap: .28rem;
   min-width: 0;
 }
+.pc-trend-field .pc-period-picker { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.pc-trend-settings > .pc-period-picker { grid-column: 1 / -1; }
 .pc-trend-field-label, .pc-trend-scope {
   color: var(--muted);
   font-size: .8rem;

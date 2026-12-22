@@ -80,10 +80,12 @@ test('Trends opens from Stats, exposes dates, and fits archived names and contro
 
   // Measure the wrapped display text, the control that owns the native popup,
   // and its actual arrow gutter under both Android system appearance settings.
+  await page.getByRole('button', { name: 'Game number', exact: true }).tap();
   for (const viewport of [{ width: 320, height: 568 }, { width: 640, height: 320 }]) {
     await page.setViewportSize(viewport);
     for (const colorScheme of ['dark', 'light']) {
       await page.emulateMedia({ colorScheme });
+      await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, colorScheme);
       for (const control of await page.locator('.pc-trends select').all()) {
         await control.evaluate(select => {
           const longest = [...select.options].sort((a, b) => b.text.length - a.text.length)[0];
@@ -117,6 +119,7 @@ test('Trends opens from Stats, exposes dates, and fits archived names and contro
       assert.equal(await page.locator('.pc-trends').evaluate(root => root.scrollWidth <= root.clientWidth + 1), true);
     }
   }
+  await page.getByRole('button', { name: 'Date', exact: true }).tap();
   for (const name of ['Your color', 'Opening', 'Opponent', 'Weekday']) await filter(name).selectOption('');
   await statistic.selectOption('coverage');
   await page.getByText('Daily · 3 games · 3/3 moves analyzed', { exact: true }).waitFor();
@@ -128,6 +131,116 @@ test('Trends opens from Stats, exposes dates, and fits archived names and contro
   await page.reload();
   await page.getByRole('button', { name: 'Activity', exact: true }).tap();
   assert.equal(await page.getByRole('button', { name: '30 days' }).getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(errors, []);
+});
+
+test('game numbers distinguish same-day games, preserve filtered positions, and remember a separate range', async t => {
+  const server = await preview({ logLevel: 'error', preview: { host: '127.0.0.1', port: 0 } });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, locale: 'en-US' });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const plot = page.getByRole('slider');
+  const label = page.locator('.pc-trend-date');
+  const value = page.locator('.pc-trend-value');
+  const endpoints = () => page.locator('.pc-trend-dates span').allTextContents();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+
+  // All 61 resignations occur on one date. Only games 1, 7 and 60 were played as Black.
+  const noon = new Date(2025, 5, 4, 12).getTime();
+  const games = Array.from({ length: 61 }, (_, index) => ({
+    id: 'game-' + (index + 1), startedAt: noon + index * 1000, endedAt: noon + index * 1000,
+    level: { id: 'beginner', name: 'Beginner', rating: 450 }, moves: [],
+    playerColor: [1, 7, 60].includes(index + 1) ? 'b' : 'w', result: 'loss', reason: 'resignation',
+  }));
+  async function importGames(count) {
+    await page.locator('#backup-file').setInputFiles({
+      name: 'same-day.json', mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ format: 'pocket-chess', version: 1, active: null, games: games.slice(0, count) })),
+    });
+    await page.getByRole('dialog').getByRole('button', { name: 'Import backup' }).click();
+    await page.getByRole('dialog').waitFor({ state: 'hidden' });
+    await button('Trends').click();
+  }
+  async function clickAtFraction(fraction) {
+    const { width, height } = await plot.boundingBox();
+    await plot.click({ position: { x: fraction * width, y: height / 2 } });
+  }
+
+  await page.goto(server.resolvedUrls.local[0] + '#stats');
+  await button('Settings').click();
+  await page.getByLabel('Keep moves for', { exact: true }).selectOption('all');
+  await page.locator('#close-dialog').click();
+  await importGames(60);
+  assert.equal(await button('Date').getAttribute('aria-pressed'), 'true');
+  await button('All time').click();
+  await page.getByLabel('Statistic', { exact: true }).selectOption('games');
+  assert.equal(await plot.getAttribute('aria-valuemax'), '1');
+  assert.equal(await value.textContent(), '60 games');
+  await button('7 days').click();
+
+  await button('Game number').click();
+  assert.equal(await button('All games').getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(await endpoints(), ['Game 1', 'Game 60']);
+  assert.equal(await label.textContent(), 'Game 60');
+  assert.equal(await value.textContent(), '1 game');
+  await button('Previous game').click();
+  assert.equal(await label.textContent(), 'Game 59');
+  await button('Next game').click();
+  assert.equal(await button('Next game').isDisabled(), true);
+  await nextFrames(page);
+  assert.equal(await focused(page), 'Previous game');
+  await plot.press('Home');
+  assert.match(await plot.getAttribute('aria-valuetext'), /^Game 1, 1 game,/);
+  await plot.press('ArrowRight');
+  assert.equal(await label.textContent(), 'Game 2');
+
+  await page.getByText('Game filters', { exact: true }).click();
+  await page.getByLabel('Your color', { exact: true }).selectOption('b');
+  assert.match(await page.locator('.pc-trend-scope').textContent(), /\b3 games\b/);
+  assert.deepEqual(await endpoints(), ['Game 1', 'Game 60']);
+  await clickAtFraction(6.5 / 60);
+  assert.equal(await label.textContent(), 'Game 7');
+  assert.equal(await value.textContent(), '1 game');
+  await plot.press('ArrowRight');
+  assert.equal(await label.textContent(), 'Game 8');
+  assert.equal(await value.textContent(), '—');
+  assert.match(await plot.getAttribute('aria-valuetext'), /No matching games/);
+  await page.getByLabel('Statistic', { exact: true }).selectOption('wins');
+  await plot.press('ArrowLeft');
+  assert.equal(await label.textContent(), 'Game 7');
+  assert.equal(await value.textContent(), '0 wins');
+  await page.getByLabel('Statistic', { exact: true }).selectOption('games');
+  await page.getByLabel('Your color', { exact: true }).selectOption('');
+
+  await button('Last 30').click();
+  assert.deepEqual(await endpoints(), ['Game 31', 'Game 60']);
+  await button('Last 10').click();
+  assert.deepEqual(await endpoints(), ['Game 51', 'Game 60']);
+  await page.reload();
+  await button('Trends').click();
+  assert.equal(await button('Game number').getAttribute('aria-pressed'), 'true');
+  assert.equal(await button('Last 10').getAttribute('aria-pressed'), 'true');
+  await button('Date').click();
+  assert.equal(await button('7 days').getAttribute('aria-pressed'), 'true');
+  await button('Game number').click();
+  assert.deepEqual(await endpoints(), ['Game 51', 'Game 60']);
+
+  await page.locator('#close-dialog').click();
+  await importGames(61);
+  await button('All games').click();
+  assert.deepEqual(await endpoints(), ['Game 1', 'Game 61']);
+  // The final group has one game, so game 60 still belongs to the previous group.
+  await clickAtFraction(59.5 / 61);
+  assert.equal(await label.textContent(), 'Games 59–60');
+  assert.equal(await value.textContent(), '2 games');
+  await button('Next game group').click();
+  assert.equal(await label.textContent(), 'Game 61');
+  assert.equal(await value.textContent(), '1 game');
+  await button('Previous game group').click();
+  assert.equal(await label.textContent(), 'Games 59–60');
   assert.deepEqual(errors, []);
 });
 
