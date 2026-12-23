@@ -1,0 +1,1 @@
+In Game review, tap Next miss to compare the move you played with the local engine’s preferred move. Switch between them to see each move play out from the same position. A short explanation points out what changes on the board. The comparison follows your move animation setting.
