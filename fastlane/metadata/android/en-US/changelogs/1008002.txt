@@ -1,0 +1,1 @@
+Game review now calls the alternative Suggested move. Shorter guidance tells you what you could have saved, protected or captured. For example, if your bishop was taken and the suggested move would have kept it safe on that turn, the review says “You could have saved your bishop.”

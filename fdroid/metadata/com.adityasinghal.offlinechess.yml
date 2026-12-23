@@ -14,8 +14,8 @@ Binaries:
   https://github.com/adityaarunsinghal/offline-chess/releases/download/v%v/offline-chess.apk
 
 Builds:
-  - versionName: 1.8.1
-    versionCode: 1008001
+  - versionName: 1.8.2
+    versionCode: 1008002
     commit: '0000000000000000000000000000000000000000'
     sudo:
       - apt-get update
@@ -37,5 +37,5 @@ AllowedAPKSigningKeys: 9de1e0aa713ea7eee5fb0fc6e28a1f2b817e413974142586537e07659
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^v[0-9.]+$
 UpdateCheckData: package.json|"versionCode":\s*(\d+)|.|"version":\s*"([\d.]+)"
-CurrentVersion: 1.8.1
-CurrentVersionCode: 1008001
+CurrentVersion: 1.8.2
+CurrentVersionCode: 1008002
