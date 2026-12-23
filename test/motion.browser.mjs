@@ -130,8 +130,14 @@ test('forward and backward replay handle castling, captures, en passant and the 
   for (const [i, line] of lines.entries()) {
     await page.locator('[data-review="' + i + '"]').tap();
     assert.deepEqual(await paths(board), []);
-    await page.locator('.pc-move-choice').nth(line.length - 2).tap();
-    assert.deepEqual(await paths(board), []);
+    // A direct jump replays a known miss. Read the rating at the time of the click,
+    // since the review worker may still be grading this row in the background.
+    const jumpedToMiss = await page.locator('.pc-move-choice').nth(line.length - 2).evaluate(button => {
+      const miss = Boolean(button.querySelector('[data-rating="miss"]'));
+      button.click();
+      return miss;
+    });
+    assert.deepEqual(await paths(board), jumpedToMiss ? [line.at(-2).slice(0, 4)] : []);
     await page.getByRole('button', { name: 'Next', exact: true }).tap();
     assert.deepEqual(await paths(board), expected[i]);
     if (i >= 2) {

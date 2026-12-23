@@ -196,6 +196,40 @@
   margin: -.2rem 0 .5rem;
 }
 .pc-review-bar .pc-selected-quality { flex: 1 1 0; min-width: 0; margin: 0; }
+.pc-review-bar.pc-comparing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: 'choices next' 'reason reason';
+  gap: .35rem .45rem;
+}
+.pc-comparing .pc-selected-quality { grid-area: reason; color: var(--ink); }
+.pc-comparing .pc-miss-control { grid-area: next; }
+.pc-miss-options {
+  grid-area: choices;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--control-line);
+  border-radius: 3px;
+  background: var(--wash);
+}
+.pc-insights .pc-compare-move {
+  display: grid;
+  align-content: center;
+  gap: .08rem;
+  min-width: 0;
+  min-height: 44px;
+  padding: .15rem;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--ink);
+  font-size: .75rem;
+  line-height: 1.2;
+}
+.pc-compare-move strong { font: 650 .9rem/1.2 var(--mono); }
+.pc-compare-move[aria-pressed="true"] { background: var(--cobalt); color: var(--on-cobalt); }
 .pc-insights .pc-step-control, .pc-insights .pc-pgn-control, .pc-insights .pc-miss-control {
   min-height: 44px;
   padding: .35rem;

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { chromium } from '@playwright/test';
 import { Chess } from 'chess.js';
@@ -12,6 +13,17 @@ const games = [
   { id: 'forced-g3', playerColor: 'w', level, moves: ['b1a3', 'e7e5', 'f2f3', 'd8h4', 'g2g3'],
     startedAt: 30, endedAt: 35, result: 'loss', reason: 'resignation' },
 ];
+
+// Check every displayed piece against an independent replay, including the pieces
+// that would be left in the wrong place if one choice were layered over the other.
+async function assertPosition(board, sans) {
+  const chess = new Chess();
+  for (const san of sans) chess.move(san);
+  const expected = chess.board().flat().filter(Boolean).map(p => p.square + ':' + p.color + p.type).sort();
+  const visible = await board.locator('.pc-replay-square img').evaluateAll(images => images.map(image =>
+    image.parentElement.dataset.square + ':' + new URL(image.src).pathname.split('/').at(-1).split('.')[0]).sort());
+  assert.deepEqual(visible, expected);
+}
 
 test('Stats and Game review rate archived player choices, retain replay during updates, and recover from a worker interruption', async t => {
   const server = await preview({ logLevel: 'error', preview: { host: '127.0.0.1', port: 0 } });
@@ -30,9 +42,13 @@ test('Stats and Game review rate archived player choices, retain replay during u
       constructor(url, options) {
         super(url, options);
         this.isReview = String(url).endsWith('/engine/quality.js');
+        if (this.isReview) this.addEventListener('message', ({ data }) => {
+          if (this.playedUci === 'g2g4') window.g4Analysis = data.result;
+        });
       }
       postMessage(message, ...args) {
         if (!this.isReview) return super.postMessage(message, ...args);
+        this.playedUci = message.playedUci;
         window.reviewRequests++;
         if (window.reviewMode === 'fail') {
           window.reviewFailures++;
@@ -95,11 +111,16 @@ test('Stats and Game review rate archived player choices, retain replay during u
   await page.waitForFunction(() => window.heldMove === 'f2f3');
   await action('White, move 2, g4').click();
   await page.getByText('Your move · Analysis pending').waitFor();
+  const choices = page.getByRole('group', { name: 'Compare moves' });
+  assert.equal(await choices.isVisible(), false);
   await review.locator('summary').click();
   await review.getByText('Only your moves with at least two legal options count.').waitFor();
   const originalScroll = await page.evaluate(() => {
     window.chosen = document.querySelector('[aria-current="step"]');
     window.reviewBoard = document.querySelector('.pc-replay-board');
+    window.boardPaints = 0;
+    window.paintObserver = new MutationObserver(() => window.boardPaints++);
+    window.paintObserver.observe(window.reviewBoard, { childList: true, subtree: true });
     document.querySelector('#dialog').scrollTop = 64;
     return document.querySelector('#dialog').scrollTop;
   });
@@ -111,19 +132,65 @@ test('Stats and Game review rate archived player choices, retain replay during u
   const selected = page.locator('.pc-selected-quality');
   assert.equal(await selected.getAttribute('data-rating'), 'miss');
   const selectedRating = await selected.textContent();
-  assert.match(selectedRating, /^Miss · Best was /);
-  const beforeG4 = new Chess();
-  beforeG4.move('f3'); beforeG4.move('e5');
-  const bestSan = selectedRating.slice('Miss · Best was '.length);
-  assert.ok(beforeG4.moves().includes(bestSan));
+  assert.match(selectedRating, /mate/i);
+  assert.equal(await page.evaluate(() => {
+    window.paintObserver.disconnect();
+    return window.boardPaints;
+  }), 0, 'rating a miss must leave the displayed pieces in place');
+  const board = page.locator('.pc-replay-board');
+  const { bestSan } = await page.evaluate(() => window.g4Analysis);
+  const engine = choices.getByRole('button', { name: /^Engine move\b/ }).filter({ hasText: bestSan });
+  const yourMove = choices.getByRole('button', { name: /^Your move\b.*g4/ });
+  const beforeG4 = ['f3', 'e5'];
+  const rules = new Chess();
+  beforeG4.forEach(san => rules.move(san));
+  assert.ok(rules.moves().includes(bestSan));
   assert.notEqual(bestSan, 'g4');
   assert.equal(await page.evaluate(() => document.querySelector('[aria-current="step"]') === window.chosen), true);
   assert.equal(await page.evaluate(() => document.querySelector('.pc-replay-board') === window.reviewBoard), true);
   assert.equal(await dialog.evaluate(node => node.scrollTop), originalScroll);
   assert.equal(await review.locator('details').getAttribute('open'), '');
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+
+  await assertPosition(board, [...beforeG4, 'g4']);
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme });
+    await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, colorScheme);
+    const fits = await choices.evaluate(group => {
+      const dialog = group.closest('dialog');
+      const buttons = [...group.querySelectorAll('button')];
+      return dialog.scrollWidth <= dialog.clientWidth && buttons.every(button => {
+        const box = button.getBoundingClientRect();
+        return box.width >= 44 && box.height >= 44 && box.left >= 0 && box.right <= innerWidth
+          && button.scrollWidth <= button.clientWidth;
+      });
+    });
+    assert.ok(fits, colorScheme + ' comparison controls at 320 px');
+    await engine.tap();
+    assert.equal(await engine.getAttribute('aria-pressed'), 'true');
+    assert.match(await board.getAttribute('aria-label'), /engine move/i);
+    assert.equal(await page.locator('.pc-replay-caption strong').textContent(), 'Engine move · 2. ' + bestSan);
+    await assertPosition(board, [...beforeG4, bestSan]);
+    await yourMove.focus();
+    await page.keyboard.press('Space');
+    assert.equal(await yourMove.getAttribute('aria-pressed'), 'true');
+    await assertPosition(board, [...beforeG4, 'g4']);
+  }
+
+  // Export while the alternative is still on the board, then reselect the
+  // same score-sheet row and navigate into the historical checkmate.
+  await engine.tap();
+  const download = page.waitForEvent('download');
+  await action('Export PGN').click();
+  const exported = new Chess();
+  exported.loadPgn(await readFile(await (await download).path(), 'utf8'));
+  assert.deepEqual(exported.history(), ['f3', 'e5', 'g4', 'Qh4#']);
+  await action('White, move 2, g4').click();
+  await assertPosition(board, [...beforeG4, 'g4']);
+  await engine.tap();
   await action('Next').click();
   await selected.filter({ hasText: 'Opponent’s move' }).waitFor();
+  assert.equal(await choices.isVisible(), false);
+  await assertPosition(board, exported.history());
   await action('Close dialog').click();
   await coverage(stats).filter({ hasText: '7 / 7 of your moves analyzed' }).waitFor();
   assert.match(await coverage(stats).textContent(), /1 forced move excluded/);
@@ -147,4 +214,80 @@ test('Stats and Game review rate archived player choices, retain replay during u
   assert.deepEqual((await counts(stats)).map(Number), totals);
   assert.equal(await page.evaluate(() => window.reviewRequests), 0);
   t.diagnostic('Selected 2. g4 was a miss. The local engine preferred ' + bestSan + '. Six decisions contributed to the percentages.');
+});
+
+test('Black can replay a missed checkmate from the last ply and return to the recorded game', async t => {
+  const server = await preview({ logLevel: 'error', preview: { host: '127.0.0.1', port: 0 } });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const game = { ...games[1], id: 'missed-mate', moves: [...mate.slice(0, 3), 'b8c6'], result: 'loss', reason: 'resignation' };
+  await page.goto(server.resolvedUrls.local[0] + '#stats');
+  await page.locator('#backup-file').setInputFiles({
+    name: 'missed-mate.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ format: 'pocket-chess', version: 1, active: null, games: [game] })),
+  });
+  await page.getByRole('dialog').getByRole('button', { name: 'Import backup' }).click();
+  await page.locator('[data-review="0"]').click();
+  const button = name => page.getByRole('button', { name, exact: true });
+  const board = page.locator('.pc-replay-board');
+  await button('End').click();
+  const engine = page.getByRole('button', { name: /^Engine move\b.*Qh4#/ });
+  const played = page.getByRole('button', { name: /^Your move\b.*Nc6/ });
+  await engine.waitFor();
+  assert.equal(await board.locator('[data-square]').first().getAttribute('data-square'), 'h1');
+  assert.match(await page.locator('.pc-selected-quality').textContent(), /mate/i);
+  assert.equal(await button('Next').isDisabled(), true);
+
+  // Pause each real slide on its first frame so rapid choices and their
+  // actual origin squares can be checked at any machine speed.
+  await page.evaluate(() => {
+    localStorage.setItem('pocket-chess-move-animation-speed', '450');
+    const native = Element.prototype.animate;
+    Element.prototype.animate = function (...args) {
+      const effect = native.apply(this, args);
+      if (this.closest('.pc-replay-board')) { effect.pause(); effect.currentTime = 0; }
+      return effect;
+    };
+  });
+  async function movingPath() {
+    return board.evaluate(node => {
+      const squares = [...node.querySelectorAll('[data-square]')];
+      return [...node.querySelectorAll('img.pc-motion-traveler')].map(image => {
+        const rect = image.getBoundingClientRect();
+        const center = [rect.x + rect.width / 2, rect.y + rect.height / 2];
+        const origin = squares.find(square => {
+          const box = square.getBoundingClientRect();
+          return center[0] > box.left && center[0] < box.right && center[1] > box.top && center[1] < box.bottom;
+        });
+        return origin.dataset.square + image.parentElement.dataset.square;
+      });
+    });
+  }
+  const prefix = ['f3', 'e5', 'g4'];
+  for (const [choice, san, path] of [[engine, 'Qh4#', 'd8h4'], [played, 'Nc6', 'b8c6'], [engine, 'Qh4#', 'd8h4']]) {
+    await choice.click();
+    assert.deepEqual(await movingPath(), [path], 'each replay must start on its own original square');
+    await assertPosition(board, [...prefix, san]);
+  }
+  await button('Next miss').click();
+  await assertPosition(board, [...prefix, 'Nc6']);
+  assert.equal(await page.locator('.pc-replay-caption strong').textContent(), '2… Nc6');
+  assert.equal(await engine.getAttribute('aria-pressed'), 'false');
+
+  for (const speed of ['system', '0']) {
+    await page.evaluate(value => localStorage.setItem('pocket-chess-move-animation-speed', value), speed);
+    await engine.click();
+    assert.deepEqual(await movingPath(), []);
+    await assertPosition(board, [...prefix, 'Qh4#']);
+    await page.keyboard.press('ArrowLeft');
+    await assertPosition(board, prefix);
+    assert.equal(await engine.isVisible(), false);
+    await button('Next').click();
+    await assertPosition(board, [...prefix, 'Nc6']);
+  }
+  assert.deepEqual(errors, []);
 });

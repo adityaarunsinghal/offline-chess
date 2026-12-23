@@ -90,17 +90,17 @@ export function renderQualitySummary(container, quality, record) {
 
 const moveRatings = { best: 'Best move', good: 'Good move', miss: 'Miss', forced: 'Forced move' };
 
-export function renderSelectedMoveQuality(container, quality, record, move, index) {
+export function renderSelectedMoveQuality(container, quality, record, move, result, explanation) {
   let text = 'Select one of your moves to see the engine’s preferred move.';
   let category = '';
   if (move && move.color !== record.playerColor) text = 'Opponent’s move';
   else if (!hasPlayerMove(record)) text = '';
   else if (move) {
-    const result = quality.moveAt(record, index);
     if (result) {
       category = result.category;
       text = moveRatings[category];
-      if (category === 'miss' || category === 'good') text += ' · Best was ' + result.bestSan;
+      if (category === 'miss' && explanation) text += ' · ' + explanation;
+      else if (category === 'good') text += ' · Best was ' + result.bestSan;
       else if (category === 'forced') text += ' · Only legal move';
     } else {
       const summary = quality.summary(record);

@@ -4,6 +4,7 @@ import { animateMove, stopBoardMotion } from './motion.js';
 import { renderQualitySummary, renderSelectedMoveQuality } from './quality-view.js';
 import { readPreference, savePreference } from './play-settings.js';
 import { capturedPieceFigure, pieceNames } from './pieces.js';
+import { buildMissReview } from './miss-review.js';
 
 const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 export const periodOptions = [['7', '7 days'], ['30', '30 days'], ['all', 'All time']];
@@ -327,7 +328,7 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
       notation.append(pair);
     }
     const rated = Boolean(quality) && move.color === record.playerColor;
-    const step = button('pc-move-choice', undefined, () => seek(index + 1));
+    const step = button('pc-move-choice', undefined, () => seek(index + 1, true));
     step.setAttribute('aria-label', turnLabel(move.color) + ', move ' + Math.floor(index / 2 + 1) + ', ' + move.san);
     const san = element('span', 'pc-move-san', move.san);
     const capture = capturedPieceFigure(move, pieceUrl);
@@ -348,7 +349,7 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
   let missPlies = [];
   const nextMiss = button('pc-miss-control', 'Next miss', () => {
     // After the last miss, start again from the first one.
-    if (missPlies.length) seek(missPlies.find(ply => ply > current) ?? missPlies[0]);
+    if (missPlies.length) seek(missPlies.find(ply => ply > current) ?? missPlies[0], true);
   });
   function updateRatings() {
     missPlies = [];
@@ -363,21 +364,84 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
     }
     setDisabledStates([nextMiss], [!missPlies.length], board);
   }
-  function seek(ply) {
+
+  const reviewBar = element('div', 'pc-review-bar');
+  const comparisonControls = element('div', 'pc-miss-options');
+  comparisonControls.hidden = true;
+  comparisonControls.setAttribute('role', 'group');
+  comparisonControls.setAttribute('aria-label', 'Compare moves');
+  let comparison, comparedMove, comparedResult;
+  let viewingEngine = false;
+  function comparisonButton(label, engine) {
+    const control = button('pc-compare-move', undefined, () => {
+      if (!comparison) return;
+      viewingEngine = engine;
+      updatePressed();
+      stopBoardMotion(board);
+      const move = engine ? comparison.alternative : comparedMove;
+      showPosition(move);
+      animateMove(board, move, pieceUrl);
+    });
+    control.append(element('span', '', label), element('strong'));
+    return control;
+  }
+  const playedButton = comparisonButton('Your move', false);
+  const engineButton = comparisonButton('Engine move', true);
+  comparisonControls.append(playedButton, engineButton);
+
+  function updatePressed() {
+    playedButton.setAttribute('aria-pressed', String(!viewingEngine));
+    engineButton.setAttribute('aria-pressed', String(viewingEngine));
+  }
+
+  function updateSelectedQuality() {
+    if (!selectedQuality) return;
+    const move = moves[current - 1];
+    const result = move?.color === record.playerColor ? quality.moveAt(record, current - 1) : null;
+    // Analysis notifications for other moves must not interrupt the preview in progress.
+    if (move !== comparedMove || result !== comparedResult) {
+      comparedMove = move;
+      comparedResult = result;
+      const previousAlternative = comparison?.alternative.lan;
+      comparison = result?.category === 'miss' ? buildMissReview(move, result, moves, current - 1) : null;
+      if (viewingEngine && comparison?.alternative.lan !== previousAlternative) {
+        viewingEngine = false;
+        stopBoardMotion(board);
+        showPosition(move);
+      }
+      comparisonControls.hidden = !comparison;
+      reviewBar.classList.toggle('pc-comparing', Boolean(comparison));
+      if (comparison) {
+        playedButton.lastChild.textContent = move.san;
+        engineButton.lastChild.textContent = comparison.alternative.san;
+      }
+    }
+    updatePressed();
+    renderSelectedMoveQuality(selectedQuality, quality, record, move, result, comparison?.explanation);
+  }
+
+  function showPosition(move) {
+    const position = new Chess(move?.after ?? startingFen);
+    const notation = move ? moveLabel(current - 1, move) : 'Starting position';
+    const title = viewingEngine ? 'Engine move · ' + notation : notation;
+    paintBoard(board, position, move, record.playerColor, title, pieceUrl);
+    const turn = viewingEngine ? 'Preview' : current === moves.length ? 'Final position' : turnLabel(position.turn()) + ' to move';
+    positionLabel.replaceChildren(element('strong', null, title), element('span', null, turn));
+  }
+
+  function seek(ply, replayMiss = false) {
     if (ply < 0 || ply > moves.length) return;
     const previous = current;
+    const wasPreviewing = viewingEngine;
+    viewingEngine = false;
     stopBoardMotion(board);
     moveButtons[current - 1]?.removeAttribute('aria-current');
     current = ply;
     const move = moves[ply - 1];
-    const position = new Chess(move?.after ?? startingFen);
-    const title = move ? moveLabel(ply - 1, move) : 'Starting position';
-    paintBoard(board, position, move, record.playerColor, title, pieceUrl);
-    if (ply === previous + 1) animateMove(board, move, pieceUrl);
-    if (ply === previous - 1) animateMove(board, moves[previous - 1], pieceUrl, true);
-    const turn = ply === moves.length ? 'Final position' : turnLabel(position.turn()) + ' to move';
-    positionLabel.replaceChildren(element('strong', null, title), element('span', null, turn));
-    if (selectedQuality) renderSelectedMoveQuality(selectedQuality, quality, record, move, ply - 1);
+    updateSelectedQuality();
+    showPosition(move);
+    if ((replayMiss && comparison) || (!wasPreviewing && ply === previous + 1)) animateMove(board, move, pieceUrl);
+    else if (!wasPreviewing && ply === previous - 1) animateMove(board, moves[previous - 1], pieceUrl, true);
     const atStart = ply === 0, atEnd = ply === moves.length;
     setDisabledStates([start, prev, next, end], [atStart, atStart, atEnd, atEnd], board);
     const step = moveButtons[ply - 1];
@@ -397,8 +461,10 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     event.preventDefault();
     const focusOnNotation = notation.contains(document.activeElement);
+    const focusOnComparison = comparisonControls.contains(document.activeElement);
     seek(current + (event.key === 'ArrowRight' ? 1 : -1));
     if (focusOnNotation) (moveButtons[current - 1] ?? board).focus({ preventScroll: true });
+    else if (focusOnComparison && comparisonControls.hidden) board.focus({ preventScroll: true });
   });
   const downloadStatus = element('span', 'pc-insights-note pc-export-status');
   downloadStatus.setAttribute('role', 'status');
@@ -407,9 +473,7 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
   footer.append(download, downloadStatus);
   root.append(intro, board, positionLabel);
   if (ratedMoves.length) {
-    // The selected move's rating shares one row with the jump to the next miss.
-    const reviewBar = element('div', 'pc-review-bar');
-    reviewBar.append(selectedQuality, nextMiss);
+    reviewBar.append(comparisonControls, selectedQuality, nextMiss);
     root.append(reviewBar);
   } else if (selectedQuality) root.append(selectedQuality);
   root.append(controls);
@@ -440,7 +504,7 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
   // replay position, scroll offsets and focus stay where the player left them.
   if (quality) return () => {
     updateSummary();
-    renderSelectedMoveQuality(selectedQuality, quality, record, moves[current - 1], current - 1);
+    updateSelectedQuality();
     updateRatings();
   };
 }

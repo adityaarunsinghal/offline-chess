@@ -58,6 +58,9 @@ async function reviewFixture(t, viewport) {
       const quality = {
         moveAt: (_, ply) => {
           const category = window.ratings[(ply - offset) / 2];
+          if (category === 'miss' && playerColor === 'b' && ply === 1) {
+            return { category, bestMove: 'c7c5', bestSan: 'c5', reason: 'score', lossCp: 120 };
+          }
           return category ? { category, bestSan: 'Nf3' } : null;
         },
         summary() {
@@ -148,7 +151,10 @@ test('the Review score sheet marks each of your moves as its rating arrives and 
   await action('Start').click();
   await nextMiss.click();
   assert.equal(await caption.textContent(), '3. Bc4');
-  assert.match(await page.locator('.pc-selected-quality').textContent(), /^Miss · Best was /);
+  // The stand-in supplied Nf3, even though White's knight already occupies f3.
+  // Keep the rating, but do not offer an unplayable alternative.
+  assert.equal(await page.locator('.pc-selected-quality').textContent(), 'Miss');
+  assert.equal(await page.getByRole('button', { name: /^Engine move/ }).count(), 0);
   assert.equal(await focused(page), 'Next miss');
   await page.keyboard.press('Enter');
   assert.equal(await caption.textContent(), '5. exd5');
@@ -185,6 +191,18 @@ test('the Review score sheet marks each of your moves as its rating arrives and 
   assert.equal(await page.locator('.pc-move-choice[aria-label^="White"] .pc-move-rating').count(), 0);
   await nextMiss.click();
   assert.equal(await caption.textContent(), '1… e5');
+  const preview = page.getByRole('button', { name: /^Engine move\b.*c5/ });
+  await preview.click();
+  const previewLabel = await page.locator('.pc-replay-board').getAttribute('aria-label');
+  await page.evaluate(() => {
+    window.previewSquare = document.querySelector('.pc-replay-square[data-square="c5"]');
+    window.rate([null, null, 'good']);
+  });
+  assert.equal(await caption.textContent(), 'Engine move · 1… c5');
+  assert.equal(await preview.getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('.pc-replay-board').getAttribute('aria-label'), previewLabel);
+  assert.ok(await preview.evaluate(button => document.activeElement === button
+    && document.querySelector('.pc-replay-square[data-square="c5"]') === window.previewSquare));
   assert.equal(await fits(), true);
   await page.evaluate(() => window.openReview('b', 1));
   assert.equal(await page.locator('.pc-move-choice').count(), 1);
