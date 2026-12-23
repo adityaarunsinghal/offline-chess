@@ -48,6 +48,7 @@ async function reviewFixture(t, viewport) {
     await import('/src/quality.css');
     const { renderReplay } = await import('/src/insights.js');
     window.openReview = (playerColor, plies = moves.length) => {
+      window.refreshReview?.setVisible(false);
       const record = {
         id: 'review', playerColor, level, moves: moves.slice(0, plies),
         startedAt: 1, endedAt: 2, result: 'loss', reason: 'resignation',
@@ -208,6 +209,96 @@ test('the Review score sheet marks each of your moves as its rating arrives and 
   assert.equal(await page.locator('.pc-move-choice').count(), 1);
   assert.equal(await page.locator('.pc-move-rating').count(), 0);
   assert.equal(await nextMiss.count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test('Miss comparisons replay the selected move, hold its ending, and respect pause and visibility', async t => {
+  const { page, errors } = await reviewFixture(t, { width: 320, height: 640 });
+  const action = name => page.getByRole('button', { name, exact: true });
+  const engine = page.getByRole('button', { name: /^Engine move/ });
+  const pause = action('Pause replay'), resume = action('Resume replay');
+  const board = page.locator('.pc-replay-board');
+  await page.evaluate(() => {
+    localStorage.setItem('pocket-chess-move-animation-speed', '120');
+    window.openReview('b');
+    window.rate(['miss']);
+    window.slides = [];
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (...args) {
+      const animation = animate.apply(this, args);
+      if (this.matches('img.pc-motion-traveler')) {
+        const slide = { to: this.parentElement.dataset.square, start: performance.now() };
+        window.slides.push(slide);
+        animation.finished.then(() => { slide.end = performance.now(); }, () => {});
+      }
+      return animation;
+    };
+  });
+  await action('Next miss').click();
+  await page.evaluate(() => {
+    window.square = document.querySelector('.pc-replay-board [data-square="e5"]');
+    window.captionChanges = 0;
+    new MutationObserver(() => window.captionChanges++).observe(document.querySelector('.pc-replay-caption'),
+      { childList: true, subtree: true, characterData: true });
+  });
+  await page.waitForFunction(() => window.slides.length >= 2);
+  const slides = await page.evaluate(() => window.slides.slice(0, 2));
+  assert.deepEqual(slides.map(slide => slide.to), ['e5', 'e5']);
+  assert.ok(slides[1].start - slides[0].end >= 990, JSON.stringify(slides));
+  assert.equal(await page.evaluate(() => window.square.isConnected && window.captionChanges === 0), true);
+  assert.equal(await focused(page), 'Next miss');
+
+  await engine.click();
+  await page.evaluate(() => window.rate([null, 'good']));
+  await page.waitForFunction(() => window.slides.filter(slide => slide.to === 'c5').length >= 2);
+  const branches = await page.evaluate(() => window.slides.map(slide => slide.to));
+  assert.ok(branches.slice(branches.indexOf('c5')).every(square => square === 'c5'));
+  assert.equal(await page.locator('.pc-replay-caption strong').textContent(), 'Engine move · 1… c5');
+  assert.equal(await action('Black, move 1, e5').getAttribute('aria-current'), 'step');
+  assert.equal(await board.locator('[data-square="e7"] img').count(), 1);
+  assert.equal(await pause.evaluate(button => {
+    const box = button.getBoundingClientRect();
+    const next = document.querySelector('.pc-miss-control').getBoundingClientRect();
+    return box.width >= 44 && box.height >= 44 && box.right <= next.left && next.right <= innerWidth;
+  }), true);
+
+  await pause.click();
+  const afterPause = await page.evaluate(() => window.slides.length);
+  await page.evaluate(() => { window.refreshReview.setVisible(false); window.refreshReview.setVisible(true); });
+  await page.waitForTimeout(1300);
+  assert.equal(await page.evaluate(() => window.slides.length), afterPause);
+  await resume.click();
+  assert.equal(await page.evaluate(() => window.slides.at(-1).to), 'c5');
+  await page.evaluate(() => window.refreshReview.setVisible(false));
+  assert.equal(await board.locator('.pc-motion-traveler').count(), 0);
+  const hiddenCount = await page.evaluate(() => window.slides.length);
+  await page.waitForTimeout(1300);
+  assert.equal(await page.evaluate(() => window.slides.length), hiddenCount);
+  await page.evaluate(() => window.refreshReview.setVisible(true));
+  assert.equal(await page.evaluate(() => window.slides.length), hiddenCount + 1);
+  await action('Black, move 1, e5').click();
+  assert.equal(await page.evaluate(() => window.slides.at(-1).to), 'e5');
+  await action('Next').click();
+  assert.equal(await page.locator('.pc-replay-caption strong').textContent(), '2. Nf3');
+  const leftMiss = await page.evaluate(() => window.slides.length);
+  await page.waitForTimeout(1300);
+  assert.equal(await page.evaluate(() => window.slides.length), leftMiss);
+
+  // Disabled motion keeps the selected branch available as a still position.
+  await page.evaluate(() => localStorage.setItem('pocket-chess-move-animation-speed', '0'));
+  await action('Next miss').click();
+  assert.equal(await pause.isVisible(), false);
+  await engine.click();
+  assert.equal(await board.locator('[data-square="c5"] img').count(), 1);
+  assert.equal(await page.evaluate(() => window.slides.length), leftMiss);
+  await page.evaluate(() => localStorage.setItem('pocket-chess-move-animation-speed', 'system'));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await action('Black, move 1, e5').click();
+  assert.equal(await pause.isVisible(), false);
+  assert.equal(await page.evaluate(() => window.slides.length), leftMiss);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await pause.waitFor();
+  await page.waitForFunction(count => window.slides.length > count, leftMiss);
   assert.deepEqual(errors, []);
 });
 

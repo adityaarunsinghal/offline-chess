@@ -19,7 +19,7 @@ export function trackBoardEffect(board, stop) {
   return effect.stop;
 }
 
-/** Animate a confirmed chess.js Move over the board's already-rendered destination position. */
+/** Animate over the already-rendered destination. Resolve true on arrival, false on cancellation. */
 export function animateMove(board, move, pieceUrl, backwards = false) {
   const duration = getMoveAnimationMs();
   if (!duration || !board.isConnected || typeof board.animate !== 'function' || !board.clientWidth) return;
@@ -105,5 +105,8 @@ export function animateMove(board, move, pieceUrl, backwards = false) {
   }
   const effect = { touched, stop };
   effects.add(effect);
-  Promise.all(animations.map(animation => animation.finished)).then(stop, stop);
+  return Promise.all(animations.map(animation => animation.finished)).then(
+    () => { stop(); return true; },
+    () => { stop(); return false; },
+  );
 }

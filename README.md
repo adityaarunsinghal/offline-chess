@@ -19,8 +19,8 @@ Open the downloaded APK and tap **Install**. If Android asks, allow installation
 - Tap a piece, then a highlighted square to move. **New game** remembers your opponent and side. Choose **Random** once to draw a fresh color each game.
 - When a move captures a piece, the score sheet shows that piece beside the move. Game review shows it too.
 - Choose **Classic silhouettes**, **Carved wood**, or **Art Deco** under **Game options → Piece set**. Your choice carries over to game review and future games.
-- When a game ends, tap **Play again** for another game with those choices, **Game setup** to change them, or **Review game** to step through the moves.
-- **Stats** shows your history five games per page. Use **Older** and **Newer** to browse. In **Game review**, tap **Next miss**, then **Engine move** to see the suggested move from the same position. **Your move** replays what you played. A short explanation shows what changed.
+- When a game ends, **Play time** shows how long the unfinished board was open in the foreground. Locking the screen, leaving the app, or switching to Stats pauses the clock. Tap **Play again** for another game with the same choices, **Game setup** to change them, or **Review game** to step through the moves.
+- **Stats** shows your history five games per page. Use **Older** and **Newer** to browse. In **Game review**, tap **Next miss**, then choose **Your move** or **Engine move**. The selected move repeats with a one-second pause so you can inspect its ending. Tap the pause button to hold the position.
 - In **Trends**, switch the x-axis between **Date** and **Game number**. Game number lets you compare games played on the same day. Choose the last 10, last 30, or all games. The app remembers your axis, range, statistic and filters.
 
 ## Keep your games
@@ -28,6 +28,8 @@ Open the downloaded APK and tap **Install**. If Android asks, allow installation
 By default, the newest 50 finished games keep all their moves for replay and PGN export. Older games still count toward your rating and record. Choose **Settings → Saved games → All games** to keep every move.
 
 Before switching phones, uninstalling, or clearing app storage, use **Stats → Export backup**. Restore the file with **Stats → Import backup**. The file carries your current game and history. Preferences stay on each device. If you still use **Pocket Chess** (1.0–1.2), the same export and import steps bring its games into Offline Chess.
+
+Backups that include foreground play time require Offline Chess 1.8.1 or later to restore. Older finished games keep their recorded elapsed times. For a game already in progress when you upgrade, **since update** marks the portion measured by the new clock. If the app is force-stopped during play, the last few seconds since its checkpoint may be missing.
 
 ## Build from source
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Chess } from 'chess.js';
 import { LEVELS } from '../src/levels.js';
-import { gamePgn, getStats, openGameStore, prepareBackup, replayGame, validateBackup } from '../src/model.js';
+import { gamePgn, getStats, openGameStore, prepareBackup, replayGame, summarizeGame, validateBackup } from '../src/model.js';
 import { inTimeZone, moduleUrl } from './time-zone.js';
 
 const club = LEVELS.find(level => level.id === 'club');
@@ -25,6 +25,112 @@ async function play(store, color, level, moves) {
     await store.playMove(id, previous.length, move);
   }
 }
+
+test('foreground time survives moves, undo, interruption and mate independently of the calendar', async t => {
+  let tick = 1_000;
+  let date = 2_000_000;
+  const store = await openGameStore({ indexedDB: null, clockNow: () => tick, now: () => date });
+  t.after(() => store.close());
+  await store.startGame({ level: club, playerColor: 'b' });
+  const { id } = store.state.active;
+  const revision = store.state.revision;
+  let notifications = 0;
+  store.subscribe(() => notifications++);
+  await store.setPlayClockActive(true);
+  tick += 2_500;
+  await store.flushPlayClock();
+  assert.equal(store.state.active.activeMs, 2_500);
+  assert.equal(store.state.revision, revision);
+  assert.equal(notifications, 0);
+  await store.playMove(id, 0, 'f2f3', revision);
+  tick += 1_000;
+  await store.playMove(id, 1, 'e7e5');
+  tick += 700;
+  await store.undoTurn();
+  assert.deepEqual(store.state.active.moves, ['f2f3']);
+  assert.equal(store.state.active.activeMs, 4_200);
+  tick += 800;
+  await store.setPlayClockActive(false);
+  const paused = store.exportBackup();
+  assert.equal(validateBackup(paused).active.activeMs, 5_000);
+  tick += 86_400_000;
+  date += 86_400_000;
+  await store.flushPlayClock();
+  assert.equal(store.exportBackup(), paused);
+  await store.setPlayClockActive(true);
+  tick += 400;
+  await store.playMove(id, 1, 'e7e5');
+  // A suspended renderer missed even the notification that should have stopped it.
+  tick += 9_000;
+  await store.flushPlayClock();
+  assert.equal(store.state.active.activeMs, 5_400);
+  tick += 600;
+  await store.playMove(id, 2, 'g2g4');
+  tick += 900;
+  await store.playMove(id, 3, 'd8h4');
+  const [finished] = store.state.games;
+  assert.deepEqual([finished.activeMs, finished.startedAt, finished.endedAt], [6_900, 2_000_000, date]);
+  assert.deepEqual(validateBackup(store.exportBackup()).games, [finished]);
+});
+
+test('a legacy unfinished game records partial time when resumed and retains it through summaries and backups', async t => {
+  const { readFile } = await import('node:fs/promises');
+  const legacy = await readFile(new URL('./fixtures/pocket-chess-1.2.0-backup.json', import.meta.url), 'utf8');
+  const original = JSON.parse(legacy);
+  let tick = 0;
+  const store = await openGameStore({ indexedDB: null, clockNow: () => tick });
+  t.after(() => store.close());
+  await store.replaceBackup(legacy);
+  assert.deepEqual(JSON.parse(store.exportBackup()), original);
+  await store.setPlayClockActive(true);
+  tick = 1_850;
+  await store.resign(original.active.id, original.active.moves.length);
+  const saved = JSON.parse(store.exportBackup());
+  assert.equal(saved.version, 3);
+  assert.deepEqual(saved.games.slice(0, -1), original.games);
+  const game = saved.games.at(-1);
+  assert.deepEqual([game.activeMs, game.partialPlayTime, game.startedAt], [1_850, true, original.active.startedAt]);
+  const review = { method: 'v1', best: 0, good: 0, miss: 0, forced: 0 };
+  saved.games = saved.games.map(game => summarizeGame(game, review));
+  assert.equal(saved.games.at(-1).activeMs, 1_850);
+  assert.equal(saved.games.at(-1).partialPlayTime, true);
+  await store.replaceBackup(JSON.stringify(saved));
+  assert.deepEqual(JSON.parse(store.exportBackup()), saved);
+  const invalid = (game, version = 3) => JSON.stringify({ ...saved, version, games: [game] });
+  for (const activeMs of [-1, '300', 0.5, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => validateBackup(invalid({ ...game, activeMs })), /invalid play time/);
+  }
+  assert.throws(() => validateBackup(invalid({ ...game, partialPlayTime: false })), /invalid play time/);
+  assert.throws(() => validateBackup(invalid(game, 2)), /unexpected details/);
+  const untimed = { ...game };
+  delete untimed.activeMs;
+  assert.throws(() => validateBackup(invalid(untimed)), /unexpected details/);
+});
+
+test('automatic checkpoints run only on the visible board and restart at import, even for the same game ID', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  let tick = 0;
+  const store = await openGameStore({ indexedDB: null, clockNow: () => tick });
+  t.after(() => store.close());
+  await store.setPlayClockActive(true);
+  await store.startGame({ level: club, playerColor: 'w' });
+  const initial = store.exportBackup();
+  tick += 4_000;
+  t.mock.timers.tick(4_000);
+  assert.equal(store.state.active.activeMs, 4_000);
+  tick += 2_000;
+  await store.setPlayClockActive(false);
+  tick += 90_000;
+  t.mock.timers.tick(90_000);
+  assert.equal(store.state.active.activeMs, 6_000);
+  await store.setPlayClockActive(true);
+  tick += 2_500;
+  await store.replaceBackup(initial);
+  assert.equal(store.state.active.activeMs, 0);
+  tick += 600;
+  await store.setPlayClockActive(false);
+  assert.equal(store.state.active.activeMs, 600);
+});
 
 test('archives the mating move once, scores the right color, and exports replayable PGN', async t => {
   const store = await session(t);
@@ -133,7 +239,7 @@ test('round-trips archive and active game; rejects corrupt backups without touch
   assert.deepEqual(getStats(restored.state), getStats(store.state));
   const revision = store.state.revision;
   const corruptions = [
-    data => { data.version = 3; },
+    data => { data.version = 4; },
     data => { delete data.games; },
     data => { data.games[0].result = 'loss'; },
     data => { data.games[0].endedAt = data.games[0].startedAt - 1; },
@@ -295,7 +401,7 @@ test('every import failure is a plain sentence that names the problem and what t
     ['[]', notABackup],
     ['null', notABackup],
     [edited(data => { data.format = 'other-chess'; }), notABackup],
-    [edited(data => { data.version = 3; }),
+    [edited(data => { data.version = 4; }),
       'This backup uses a newer format than this version of Offline Chess can read. Update the app, then import it again.'],
     [edited(data => { data.version = '1'; }), 'This backup has missing or unexpected details.' + unedited],
     [edited(data => { delete data.games; }), 'This backup has missing or unexpected details.' + unedited],

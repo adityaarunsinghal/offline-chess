@@ -156,7 +156,7 @@ function expectedFigures(games) {
   const last = games.at(-1);
   const rated = stats.ratingHistory.at(-1);
   const line = stats.byLevel[last.level.id];
-  const seconds = Math.floor((last.endedAt - last.startedAt) / 1000);
+  const seconds = Math.floor(last.activeMs / 1000);
   return {
     before: String(rated.ratingBefore),
     after: String(stats.rating),
@@ -173,6 +173,62 @@ function shownFigures(page) {
   return page.locator('#dialog [data-end]').evaluateAll(nodes =>
     Object.fromEntries(nodes.map(node => [node.dataset.end, node.textContent])));
 }
+
+test('the result counts visible board and dialog time across Stats, Android pause and page lifecycle events', async t => {
+  const context = await browser.newContext({ hasTouch: true, viewport: { width: 360, height: 800 } });
+  t.after(() => context.close());
+  await context.addInitScript(() => {
+    window.boardTick = 0;
+    Object.defineProperty(performance, 'now', { value: () => window.boardTick });
+  });
+  const page = await openPage(t, { context, speed: '0' });
+  await page.getByRole('heading', { name: 'Your move' }).waitFor();
+  const advance = ms => page.evaluate(ms => { window.boardTick += ms; }, ms);
+  const androidForeground = visible => page.evaluate(visible => {
+    window.dispatchEvent(new CustomEvent('pocketchess-foreground', { detail: visible }));
+  }, visible);
+  const visibility = hidden => page.evaluate(hidden => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: hidden ? 'hidden' : 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+  await advance(2_000);
+  await page.locator('#app-menu').tap();
+  await advance(1_500); // The settings dialog on the board counts.
+  await page.locator('#close-dialog').tap();
+  await advance(500);
+  await page.locator('#stats-tab').tap();
+  await page.getByRole('heading', { name: 'Your record' }).waitFor();
+  await advance(1_800_000);
+  await page.locator('#board-tab').tap();
+  await page.getByRole('heading', { name: 'Your move' }).waitFor();
+  await advance(1_250);
+  await androidForeground(false);
+  // WebView may signal visible earlier than Android returns to the foreground.
+  await visibility(true);
+  await advance(900_000);
+  await visibility(false);
+  await advance(3_000);
+  await androidForeground(true);
+  await advance(500);
+  await visibility(true);
+  await advance(2_000);
+  await visibility(false);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+  await advance(2_400_000);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow')));
+  await advance(750);
+  await page.locator('#game-options').tap();
+  await page.locator('#resign').tap();
+  await advance(500); // Thinking with the resignation confirmation open counts too.
+  await page.getByRole('dialog').getByRole('button', { name: 'Resign game' }).tap();
+  await page.getByRole('dialog', { name: 'You lost' }).waitFor();
+  const [game] = await storedGames(page);
+  assert.equal(game.activeMs, 7_000);
+  assert.equal(game.partialPlayTime, undefined);
+  assert.equal(await page.locator('#dialog dt').nth(1).textContent(), 'Play time');
+  assert.equal(await page.locator('[data-end="elapsed"]').textContent(), '0:07');
+});
 
 /** The modal and everything in it stay inside the screen, with no sideways or inner scrolling. */
 async function assertFits(page) {
@@ -243,14 +299,18 @@ test('a win spreads amber from the mated king, then opens a small labelled modal
   assert.deepEqual(await shownFigures(page), figures);
   assert.equal(figures.caption, 'Practice rating · placement game 3 of 10');
   assert.deepEqual([figures.moves, figures.record, figures.streak], ['4', '2W 0D 1L', '2']);
-  const [minutes, seconds] = figures.elapsed.split(':').map(Number);
-  assert.ok(minutes === 3 && seconds >= 12, 'elapsed ' + figures.elapsed);
+  const seconds = Math.floor(games[2].activeMs / 1000);
+  assert.ok(seconds < 60, 'the 192 seconds before this legacy game was opened should be excluded');
+  assert.equal(games[2].partialPlayTime, true);
+  assert.equal(await page.locator('#dialog dt').nth(1).textContent(), 'Play time');
   assert.equal(await page.locator('#pc-end-reason').textContent(), 'Checkmate · White against Casual');
   assert.equal(await page.locator('#match-guidance').textContent(),
     `Checkmate. Your rating is ${figures.after} (${figures.delta}).`);
   await expect(modal).toHaveAccessibleDescription(
     `Checkmate · White against Casual ${figures.before} to ${figures.after} up ${figures.delta.slice(1)}. ${figures.caption}`);
-  assert.equal(await page.locator('#dialog dd').nth(1).textContent(), figures.elapsed + '3 minutes ' + seconds + ' seconds');
+  const playTime = page.locator('#dialog dd').nth(1);
+  assert.equal(await playTime.locator('[aria-hidden=true]').textContent(), figures.elapsed + ' since update');
+  assert.equal(await playTime.locator('.pc-end-sr').textContent(), seconds + (seconds === 1 ? ' second' : ' seconds') + ' since update');
   assert.equal(await page.locator('#dialog dd').nth(2).textContent(), '2W 0D 1L2 wins, 0 draws, 1 loss');
   assert.equal(await page.locator('#dialog dd').nth(3).textContent(), '2 your best');
 
@@ -313,7 +373,7 @@ test('a loss to the bot’s mating move plays in about a second by itself and An
   assert.equal(await page.locator('#pc-end-reason').textContent(), 'Checkmate · White against Club');
   assert.equal(await page.locator('.pc-end-delta').getAttribute('data-trend'), 'down');
   assert.equal(await page.locator('#dialog .pc-end').getAttribute('data-result'), 'loss');
-  assert.equal(await page.locator('#dialog dd small').textContent(), 'best 1');
+  assert.equal(await page.locator('#dialog [data-end="streak"] + small').textContent(), 'best 1');
   await expect(modal).toHaveAccessibleDescription(
     `Checkmate · White against Club ${figures.before} to ${figures.after} down ${figures.delta.slice(1)}. ${figures.caption}`);
   assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Play again');
@@ -372,7 +432,7 @@ test('resigning tips your king, a tap skips to the modal, and Play again starts 
   assert.deepEqual([figures.before, figures.caption, figures.moves, figures.record, figures.streak],
     ['1200', 'Practice rating · placement game 1 of 10', '0', '0W 0D 1L', '0']);
   assert.equal(await page.locator('#pc-end-reason').textContent(), 'Resignation · White against Beginner');
-  assert.equal(await page.locator('#dialog dd small').count(), 0);
+  assert.equal(await page.locator('#dialog [data-end="streak"] + small').count(), 0);
   await assertFits(page);
 
   await modal.getByRole('button', { name: 'Play again' }).tap();

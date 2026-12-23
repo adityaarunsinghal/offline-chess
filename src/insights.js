@@ -1,8 +1,8 @@
 import { Chess } from 'chess.js';
 import { gamePgn, getStats, openingMoves, replayGame } from './model.js';
-import { animateMove, stopBoardMotion } from './motion.js';
+import { animateMove, stopBoardMotion, trackBoardEffect } from './motion.js';
 import { renderQualitySummary, renderSelectedMoveQuality } from './quality-view.js';
-import { readPreference, savePreference } from './play-settings.js';
+import { getMoveAnimationMs, moveAnimation, readPreference, savePreference, storageKey } from './play-settings.js';
 import { capturedPieceFigure, pieceNames } from './pieces.js';
 import { buildMissReview } from './miss-review.js';
 
@@ -372,22 +372,75 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
   comparisonControls.setAttribute('aria-label', 'Compare moves');
   let comparison, comparedMove, comparedResult;
   let viewingEngine = false;
+  let visible = !document.hidden, paused = false;
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+  // The destination board and its accessible description stay in place. Each slide
+  // reconstructs the prior position visually, including captures, promotions and castling.
+  function replayComparison(backwardsFrom) {
+    if (!visible || paused || !comparison) return;
+    const choice = viewingEngine ? comparison.alternative : comparedMove;
+    let timer, stopped = false;
+    const stop = trackBoardEffect(board, () => { stopped = true; clearTimeout(timer); });
+    function slide(move = choice, backwards = false) {
+      const done = !document.hidden && animateMove(board, move, pieceUrl, backwards);
+      if (!done) { stop(); return; }
+      done.then(finished => {
+        if (finished && !stopped) timer = setTimeout(slide, 1000);
+        else stop();
+      });
+    }
+    slide(backwardsFrom ?? choice, Boolean(backwardsFrom));
+  }
+
   function comparisonButton(label, engine) {
     const control = button('pc-compare-move', undefined, () => {
       if (!comparison) return;
-      viewingEngine = engine;
-      updatePressed();
       stopBoardMotion(board);
-      const move = engine ? comparison.alternative : comparedMove;
-      showPosition(move);
-      animateMove(board, move, pieceUrl);
+      if (viewingEngine !== engine) {
+        viewingEngine = engine;
+        updatePressed();
+        showPosition(engine ? comparison.alternative : comparedMove);
+      }
+      replayComparison();
     });
     control.append(element('span', '', label), element('strong'));
     return control;
   }
   const playedButton = comparisonButton('Your move', false);
   const engineButton = comparisonButton('Engine move', true);
-  comparisonControls.append(playedButton, engineButton);
+  const playback = button('pc-replay-toggle', undefined, () => {
+    paused = !paused;
+    stopBoardMotion(board);
+    updatePlaybackControl();
+    replayComparison();
+  });
+  comparisonControls.append(playedButton, engineButton, playback);
+
+  function updatePlaybackControl() {
+    const canAnimate = Boolean(comparison && getMoveAnimationMs() && typeof board.animate === 'function');
+    if (!canAnimate && document.activeElement === playback) (viewingEngine ? engineButton : playedButton).focus();
+    playback.hidden = !canAnimate;
+    playback.dataset.paused = String(paused);
+    playback.title = paused ? 'Resume replay' : 'Pause replay';
+    playback.setAttribute('aria-label', playback.title);
+    if (comparison && visible) {
+      reducedMotion.addEventListener('change', motionPreferenceChanged);
+      window.addEventListener('storage', motionPreferenceChanged);
+    } else {
+      reducedMotion.removeEventListener('change', motionPreferenceChanged);
+      window.removeEventListener('storage', motionPreferenceChanged);
+    }
+  }
+
+  function motionPreferenceChanged(event) {
+    if (event.type === 'storage' && event.key !== null && event.key !== storageKey(moveAnimation)) return;
+    const wasHidden = playback.hidden;
+    updatePlaybackControl();
+    if (playback.hidden === wasHidden) return;
+    stopBoardMotion(board);
+    replayComparison();
+  }
 
   function updatePressed() {
     playedButton.setAttribute('aria-pressed', String(!viewingEngine));
@@ -399,25 +452,24 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
     const move = moves[current - 1];
     const result = move?.color === record.playerColor ? quality.moveAt(record, current - 1) : null;
     // Analysis notifications for other moves must not interrupt the preview in progress.
+    const previousAlternative = comparison?.alternative.lan;
     if (move !== comparedMove || result !== comparedResult) {
       comparedMove = move;
       comparedResult = result;
-      const previousAlternative = comparison?.alternative.lan;
       comparison = result?.category === 'miss' ? buildMissReview(move, result, moves, current - 1) : null;
-      if (viewingEngine && comparison?.alternative.lan !== previousAlternative) {
-        viewingEngine = false;
-        stopBoardMotion(board);
-        showPosition(move);
-      }
+      if (comparison?.alternative.lan !== previousAlternative) viewingEngine = false;
+      if (!comparison && comparisonControls.contains(document.activeElement)) board.focus({ preventScroll: true });
       comparisonControls.hidden = !comparison;
       reviewBar.classList.toggle('pc-comparing', Boolean(comparison));
       if (comparison) {
         playedButton.lastChild.textContent = move.san;
         engineButton.lastChild.textContent = comparison.alternative.san;
       }
+      updatePlaybackControl();
     }
     updatePressed();
     renderSelectedMoveQuality(selectedQuality, quality, record, move, result, comparison?.explanation);
+    return comparison?.alternative.lan !== previousAlternative;
   }
 
   function showPosition(move) {
@@ -440,8 +492,10 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
     const move = moves[ply - 1];
     updateSelectedQuality();
     showPosition(move);
-    if ((replayMiss && comparison) || (!wasPreviewing && ply === previous + 1)) animateMove(board, move, pieceUrl);
-    else if (!wasPreviewing && ply === previous - 1) animateMove(board, moves[previous - 1], pieceUrl, true);
+    const backwardsFrom = !wasPreviewing && ply === previous - 1 ? moves[previous - 1] : null;
+    if (comparison) replayComparison(replayMiss ? null : backwardsFrom);
+    else if (visible && !wasPreviewing && ply === previous + 1) animateMove(board, move, pieceUrl);
+    else if (visible && backwardsFrom) animateMove(board, backwardsFrom, pieceUrl, true);
     const atStart = ply === 0, atEnd = ply === moves.length;
     setDisabledStates([start, prev, next, end], [atStart, atStart, atEnd, atEnd], board);
     const step = moveButtons[ply - 1];
@@ -502,9 +556,23 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
   seek(0);
   // Results arrive one move at a time. Refresh the marks and tallies in place, so the
   // replay position, scroll offsets and focus stay where the player left them.
-  if (quality) return () => {
+  if (!quality) return;
+  function update() {
     updateSummary();
-    updateSelectedQuality();
+    const wasPreviewing = viewingEngine;
+    if (updateSelectedQuality()) {
+      stopBoardMotion(board);
+      if (wasPreviewing) showPosition(comparedMove);
+      replayComparison();
+    }
     updateRatings();
+  }
+  update.setVisible = active => {
+    if (visible === active) return;
+    visible = active;
+    stopBoardMotion(board);
+    updatePlaybackControl();
+    replayComparison();
   };
+  return update;
 }

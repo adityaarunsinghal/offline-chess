@@ -1,4 +1,4 @@
-import { getStats, PLACEMENT_GAMES } from './model.js';
+import { getStats, halfMoveCount, PLACEMENT_GAMES } from './model.js';
 import { trackBoardEffect } from './motion.js';
 import { getMoveAnimationMs } from './play-settings.js';
 
@@ -25,7 +25,7 @@ function count(value, noun, plural = noun + 's') {
   return value + ' ' + (value === 1 ? noun : plural);
 }
 
-/** Wall-clock time from the game's start to its finish, as a clock reading and as words. */
+/** A duration as a clock reading and as words. */
 export function formatElapsed(ms) {
   const total = Math.max(0, Math.floor(ms / 1000));
   const days = Math.floor(total / 86400);
@@ -62,8 +62,10 @@ export function summarizeGameEnd(state, record) {
     rating: rated.rating,
     change: rated.change,
     placement: stats.total <= PLACEMENT_GAMES ? { game: stats.total, of: PLACEMENT_GAMES } : null,
-    moves: Math.ceil(record.moves.length / 2),
-    elapsedMs: record.endedAt - record.startedAt,
+    moves: Math.ceil(halfMoveCount(record) / 2),
+    elapsedMs: record.activeMs ?? record.endedAt - record.startedAt,
+    elapsedLabel: record.activeMs === undefined ? 'Elapsed' : 'Play time',
+    partialPlayTime: record.partialPlayTime === true,
     record: { wins, draws, losses },
     winStreak: stats.currentWinStreak,
     bestWinStreak: stats.bestWinStreak,
@@ -92,7 +94,7 @@ export function gameEndHtml(summary) {
     </div>
     <dl class="pc-end-stats">
       <div><dt>Moves</dt><dd data-end="moves">${summary.moves}</dd></div>
-      <div><dt>Elapsed</dt><dd><span aria-hidden="true" data-end="elapsed">${elapsed.text}</span>${spoken(elapsed.spoken)}</dd></div>
+      <div><dt>${escapeHtml(summary.elapsedLabel)}</dt><dd><span aria-hidden="true"><span data-end="elapsed">${elapsed.text}</span>${summary.partialPlayTime ? ' <small>since update</small>' : ''}</span>${spoken(elapsed.spoken + (summary.partialPlayTime ? ' since update' : ''))}</dd></div>
       <div><dt>Vs ${escapeHtml(summary.opponent)}</dt><dd><span aria-hidden="true" data-end="record">${record.wins}W ${record.draws}D ${record.losses}L</span>${spoken(spokenRecord)}</dd></div>
       <div><dt>Win streak</dt><dd><span data-end="streak">${winStreak}</span>${streakNote ? ' <small>' + streakNote + '</small>' : ''}</dd></div>
     </dl>

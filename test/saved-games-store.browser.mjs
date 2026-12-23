@@ -261,7 +261,8 @@ test('two tabs never slim a game twice or more than was confirmed, a failed writ
   await open(first);
   const reopened = await first.evaluate(() => ({ ids: store.state.games.map(game => game.id), summaries: store.state.games.filter(model.isSummary).length,
     stats: JSON.stringify(model.getStats(store.state)), version: JSON.parse(store.exportBackup()).version }));
-  assert.deepEqual(reopened, { ids, summaries: 11, stats: seen.stats, version: 2 });
+  // The new active game carries its measured play time beside these legacy summaries.
+  assert.deepEqual(reopened, { ids, summaries: 11, stats: seen.stats, version: 3 });
   assert.equal(await second.evaluate(() => store.state.games.filter(model.isSummary).length), 11);
 });
 

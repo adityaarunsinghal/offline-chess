@@ -79,3 +79,18 @@ test('elapsed time reads like a chess clock and has a spoken form', () => {
   assert.deepEqual(formatElapsed(3_909_000), { text: '1:05:09', spoken: '1 hour 5 minutes' });
   assert.deepEqual(formatElapsed(183_600_000), { text: '2 d 3 h', spoken: '2 days 3 hours' });
 });
+
+test('result labels distinguish measured board time, partial time and old elapsed time', () => {
+  for (const [timing, label, ms] of [
+    [{ activeMs: 0 }, 'Play time', 0],
+    [{ activeMs: 4_000, partialPlayTime: true }, 'Play time', 4_000],
+    [{}, 'Elapsed', 192_000],
+  ]) {
+    const record = game(1, 'win', casual, timing);
+    const summary = summarizeGameEnd({ games: [record] }, record);
+    assert.equal(summary.elapsedMs, ms);
+    const html = gameEndHtml(summary);
+    assert.ok(html.includes('<dt>' + label + '</dt>'));
+    assert.equal(html.includes('since update'), Boolean(timing.partialPlayTime));
+  }
+});

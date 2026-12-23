@@ -95,11 +95,21 @@ let statsPageRendered = -1;
 const quality = createQualityStore();
 let updateStatsQuality;
 let updateReplayQuality;
+let pageHidden = false;
+// WebView visibility can lag behind Android pausing the Activity (screen lock, Home, Files).
+let nativeForeground = window.PocketChessAndroid?.isForeground?.() ?? true;
 
-function syncQualityRoute() {
+function appIsVisible() {
+  return nativeForeground && !pageHidden && !document.hidden;
+}
+
+function syncActivity() {
+  const visible = appIsVisible();
   const statsView = route() === 'stats';
+  store?.setPlayClockActive(visible && !statsView).catch(error => showNotice(error.message));
+  updateReplayQuality?.setVisible(visible && statsView && dialog.open && modalKind === 'replay');
   if (statsView && store) quality.setGames(store.state.games);
-  quality.setActive(statsView && (!dialog.open || modalKind === 'replay' || modalKind === 'trends'));
+  quality.setActive(visible && statsView && (!dialog.open || modalKind === 'replay' || modalKind === 'trends'));
 }
 
 function updateQualityViews() {
@@ -123,13 +133,14 @@ function showNotice(message) {
 }
 
 function openDialog(title, kind, html = '', wide = false) {
+  updateReplayQuality?.setVisible(false);
   clearViewMotion();
   cancelSearch();
   modalKind = kind;
   if (kind !== 'trends') updateTrends = null;
-  if (kind !== 'replay' && updateReplayQuality) {
+  if (updateReplayQuality) {
     updateReplayQuality = null;
-    quality.prioritize(null);
+    if (kind !== 'replay') quality.prioritize(null);
   }
   el('dialog-title').textContent = title;
   dialog.classList.toggle('wide', wide);
@@ -139,7 +150,7 @@ function openDialog(title, kind, html = '', wide = false) {
   dialog.scrollTop = 0;
   if (!dialog.open) dialog.showModal();
   focusDialog();
-  syncQualityRoute();
+  syncActivity();
 }
 
 // Start on the dialog's own content: the control marked autofocus, or its first choice.
@@ -439,7 +450,7 @@ async function playBoardMove(id, ply, move, revision) {
   try {
     await store.playMove(id, ply, move, revision);
     if (pendingBoardMove !== request || game?.id !== id || seenRevision !== revision + 1
-        || route() !== 'board' || document.hidden || (dialog.open && modalKind !== 'promote')) return;
+        || route() !== 'board' || !appIsVisible() || (dialog.open && modalKind !== 'promote')) return;
     animateMove(board, new Chess(before).move(move), pieceUrl);
   } catch (error) {
     if (pendingBoardMove === request) stopBoardMotion(board);
@@ -450,7 +461,7 @@ async function playBoardMove(id, ply, move, revision) {
 }
 
 async function considerBot() {
-  if (!store || saving || botToken || botError || dialog.open || document.hidden || route() !== 'board') return;
+  if (!store || saving || botToken || botError || dialog.open || !appIsVisible() || route() !== 'board') return;
   const { active, revision } = store.state;
   if (!active || active.playerColor === position.turn()) return;
   const token = new AbortController();
@@ -459,7 +470,7 @@ async function considerBot() {
     const delay = waitForBotDelay(Number(readPreference(botMoveDelay)), token.signal);
     const [move] = await Promise.all([getBotMove(position, active.level.id), delay]);
     if (!move || token.signal.aborted || store.state.revision !== revision ||
-        dialog.open || document.hidden || route() !== 'board') return;
+        dialog.open || !appIsVisible() || route() !== 'board') return;
     botToken = null;
     await playBoardMove(active.id, active.moves.length, move, revision);
     gameEnd.show(active.id);
@@ -806,6 +817,7 @@ function reviewGame(record) {
   quality.prioritize(record);
   openDialog('Game review', 'replay', '', true);
   updateReplayQuality = renderReplay(dialogBody, record, pieceUrl, quality);
+  syncActivity();
   focusDialog();
 }
 
@@ -854,8 +866,12 @@ const gameEnd = createGameEnd({
 });
 
 // `report` receives the outcome as a sentence, for a caller that shows it inside a dialog.
-function exportBackup(report = showNotice) {
+async function exportBackup(report = showNotice) {
   const filename = 'offline-chess-' + new Date().toISOString().slice(0,10) + '.json';
+  if (store.state.active) {
+    try { await store.flushPlayClock(); }
+    catch { /* Storage may be full. Export the available record and its local time samples. */ }
+  }
   const data = store.exportBackup();
   if (window.PocketChessAndroid?.saveFile) {
     const onExport = event => {
@@ -931,7 +947,7 @@ function render() {
   if (!store) return;
   const statsView = route() === 'stats';
   if (statsView) cancelSearch();
-  syncQualityRoute();
+  syncActivity();
   refreshBoard();
   updateUndoControl();
   el('loading').hidden = true;
@@ -972,17 +988,17 @@ el('close-dialog').onclick = () => dialog.close();
 dialog.addEventListener('close', () => {
   // Browsers dispatch close on the next frame. A second picker may already be open.
   if (dialog.open) return;
+  updateReplayQuality?.setVisible(false);
   stopBoardMotion(dialogBody.querySelector('.pc-replay-board'));
   modalKind = '';
   updateActivity = null;
   updateTrends = null;
   updateReplayQuality = null;
   quality.prioritize(null);
-  syncQualityRoute();
+  syncActivity();
   importRequest++;
   void considerBot();
 });
-window.addEventListener('pagehide', clearViewMotion);
 el('retry-bot').onclick = () => { botError = ''; renderStatus(); void considerBot(); };
 window.addEventListener('hashchange', () => {
   clearViewMotion();
@@ -990,9 +1006,23 @@ window.addEventListener('hashchange', () => {
   render();
   window.scrollTo(0, 0);
 });
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { clearViewMotion(); cancelSearch(); }
+function foregroundChanged() {
+  syncActivity();
+  if (!appIsVisible()) { clearViewMotion(); cancelSearch(); }
   else if (store) store.refresh().then(render).catch(error => showNotice(error.message));
+}
+document.addEventListener('visibilitychange', foregroundChanged);
+window.addEventListener('pocketchess-foreground', event => {
+  nativeForeground = event.detail;
+  foregroundChanged();
+});
+window.addEventListener('pagehide', () => {
+  pageHidden = true;
+  foregroundChanged();
+});
+window.addEventListener('pageshow', () => {
+  pageHidden = false;
+  foregroundChanged();
 });
 watchInstallation(status => { installation = status; if (modalKind === 'app') installControls(); });
 watchAppearance();

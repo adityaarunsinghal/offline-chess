@@ -92,6 +92,7 @@ public final class MainActivity extends Activity {
     private final SystemBarBackdrop backdrop = new SystemBarBackdrop();
     private boolean darkPage;
     private boolean dialogOpen;
+    private volatile boolean foreground;
     private BackCallback backCallback;
     private WebView board;
     private ValueCallback<Uri[]> fileInput;
@@ -345,6 +346,11 @@ public final class MainActivity extends Activity {
 
     /** What the page can ask of the Activity, as window.PocketChessAndroid. */
     private final class PageBridge {
+        @JavascriptInterface
+        public boolean isForeground() {
+            return foreground;
+        }
+
         // The page calls this with the theme it shows, 'light' or 'dark', at startup and on every
         // change. Any other value is ignored.
         @JavascriptInterface
@@ -491,6 +497,26 @@ public final class MainActivity extends Activity {
             if (wanted) dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
             else dispatcher.unregisterOnBackInvokedCallback(callback);
             registered = wanted;
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        setForeground(true);
+    }
+
+    @Override
+    protected void onPause() {
+        setForeground(false);
+        super.onPause();
+    }
+
+    private void setForeground(boolean active) {
+        foreground = active;
+        if (board != null) {
+            board.evaluateJavascript("window.dispatchEvent(new CustomEvent('pocketchess-foreground',"
+                + "{detail:" + active + "}))", null);
         }
     }
 

@@ -1,14 +1,15 @@
 import { Chess } from 'chess.js';
 import { LEVELS } from './levels.js';
+import { createPlayClock, includePlayTime } from './play-clock.js';
 
 export const STARTING_RATING = 1200;
 export const PLACEMENT_GAMES = 10;
 // The app shipped as Pocket Chess through 1.2.0. Backup, database, cache and preference
 // identifiers keep that name so earlier exported backups and browser installs stay readable.
 const BACKUP_FORMAT = 'pocket-chess';
-// Version 2 adds summaries: older finished games stored without their moves. A record with
-// no summary is still written as version 1, which Pocket Chess and Offline Chess 1.3.0 read.
-const BACKUP_VERSION = 2;
+// Version 2 added summaries. Version 3 adds measured foreground time. Export uses the
+// earliest format that can hold the record, including previously saved games.
+const BACKUP_VERSION = 3;
 // Far above any real archive (an export is a few hundred bytes per game), and low enough
 // that a crafted file is refused before it can exhaust a phone's memory.
 export const MAX_BACKUP_BYTES = 50 * 1024 * 1024;
@@ -120,6 +121,8 @@ export function summarizeGame(game, review) {
     id, playerColor, level: { id: level.id, name: level.name, rating: level.rating }, startedAt,
     plies: moves.length, opening: moves.slice(0, openingPlies(game)), result, reason, endedAt,
     review: Object.fromEntries(reviewFields.map(field => [field, review[field]])),
+    ...(game.activeMs === undefined ? {} : { activeMs: game.activeMs }),
+    ...(game.partialPlayTime ? { partialPlayTime: true } : {}),
   };
 }
 
@@ -257,9 +260,20 @@ function checkBackupIdentity(game, subject) {
   subject + ' has an invalid opponent.');
 }
 
-function* checkBackupGame(game, completed) {
+function checkGameFields(game, fields, subject, version) {
+  const timed = version >= 3 && game && Object.hasOwn(game, 'activeMs');
+  const partial = timed && Object.hasOwn(game, 'partialPlayTime');
+  const allowed = timed ? [...fields, 'activeMs', ...(partial ? ['partialPlayTime'] : [])] : fields;
+  requireBackup(hasFields(game, allowed), subject + ' has missing or unexpected details.');
+  if (timed) {
+    requireBackup(Number.isSafeInteger(game.activeMs) && game.activeMs >= 0
+      && (!partial || game.partialPlayTime === true), subject + ' has an invalid play time.');
+  }
+}
+
+function* checkBackupGame(game, completed, version) {
   const subject = completed ? 'A game in this backup' : 'The unfinished game in this backup';
-  requireBackup(hasFields(game, completed ? finishedFields : gameFields), subject + ' has missing or unexpected details.');
+  checkGameFields(game, completed ? finishedFields : gameFields, subject, version);
   checkBackupIdentity(game, subject);
   requireBackup(completed || LEVELS.some(level => level.id === game.level.id),
     'The unfinished game in this backup is against an opponent this version does not have.',
@@ -304,8 +318,8 @@ function summaryResultFits({ result, reason, plies, playerColor }) {
 const SUMMARY = 'A game saved without moves in this backup';
 
 // `legalOpenings` remembers each opening already replayed, so a long record is checked quickly.
-function checkBackupSummary(game, legalOpenings) {
-  requireBackup(hasFields(game, summaryFields), 'A game in this backup has missing or unexpected details.');
+function checkBackupSummary(game, legalOpenings, version) {
+  checkGameFields(game, summaryFields, 'A game in this backup', version);
   checkBackupIdentity(game, SUMMARY);
   requireBackup(timestamp(game.endedAt) && game.endedAt >= game.startedAt, SUMMARY + ' has an invalid finish date.');
   requireBackup(Number.isInteger(game.plies) && game.plies >= 0 && game.plies <= MAX_GAME_PLIES,
@@ -340,7 +354,7 @@ function readBackup(text) {
     requireBackup(!(Number.isInteger(data.version) && data.version > BACKUP_VERSION),
       'This backup uses a newer format than this version of Offline Chess can read.',
       'Update the app, then import it again.');
-    requireBackup((data.version === 1 || data.version === BACKUP_VERSION) && hasFields(data, ['format', 'version', 'active', 'games'])
+    requireBackup([1, 2, 3].includes(data.version) && hasFields(data, ['format', 'version', 'active', 'games'])
       && Array.isArray(data.games), 'This backup has missing or unexpected details.');
     requireBackup(data.games.length <= MAX_BACKUP_GAMES, 'The backup holds more than 100,000 games.', '');
     return data;
@@ -362,9 +376,9 @@ function* verifyBackup(data) {
       if (summary) {
         // The app only ever removes moves from the oldest games, so summaries come first.
         requireBackup(!movesSeen, SUMMARY + ' comes after a game that has its moves.');
-        checkBackupSummary(game, legalOpenings);
+        checkBackupSummary(game, legalOpenings, data.version);
       } else {
-        for (const _ of checkBackupGame(game, completed)) yield checked;
+        for (const _ of checkBackupGame(game, completed, data.version)) yield checked;
         movesSeen = true;
       }
       ids.add(game.id);
@@ -434,9 +448,12 @@ function applyChange(current, change) {
   } else if (change.finished) {
     games = Object.freeze([...games, freezeGame(change.finished)]);
   }
+  const sameGame = change.active && change.active.id === current.active?.id && !change.replaceGames;
   return Object.freeze({
     revision: current.revision + 1,
     archiveRevision: current.archiveRevision + (games === current.games ? 0 : 1),
+    clockGeneration: sameGame ? current.clockGeneration ?? 0 : current.revision + 1,
+    clockWindows: sameGame ? current.clockWindows : undefined,
     active: freezeGame(change.active), games,
   });
 }
@@ -455,9 +472,9 @@ function openDatabase(factory, name) {
 
 // IndexedDB serializes overlapping read/write transactions across tabs. The active
 // position, archive append and revision all commit together or all roll back.
-function transact(db, cached, modify) {
+function transact(db, cached, modify, samples = []) {
   return new Promise((resolve, reject) => {
-    const mode = modify ? 'readwrite' : 'readonly';
+    const mode = modify || samples.length ? 'readwrite' : 'readonly';
     const tx = db.transaction(['session', 'archive'], mode, { durability: 'strict' });
     const session = tx.objectStore('session');
     const archive = tx.objectStore('archive');
@@ -470,11 +487,16 @@ function transact(db, cached, modify) {
       const meta = read.result ?? { revision: 0, archiveRevision: 0, active: null };
       function useGames(games) {
         try {
-          const current = Object.freeze({ ...meta, active: freezeGame(meta.active), games });
+          if (meta.clockWindows) {
+            meta.clockWindows.forEach(Object.freeze);
+            Object.freeze(meta.clockWindows);
+          }
+          const stored = Object.freeze({ ...meta, active: freezeGame(meta.active), games });
+          const current = includePlayTime(stored, samples);
           const change = modify?.(current);
           result = applyChange(current, change);
-          if (!change) return;
-          if (change.summaries) {
+          if (!change && stored === current) return;
+          if (change?.summaries) {
             // Each summary overwrites its own game in place, so the archive keeps its order.
             const readKeys = archive.getAllKeys();
             readKeys.onsuccess = () => {
@@ -486,14 +508,14 @@ function transact(db, cached, modify) {
                 tx.abort();
               }
             };
-          } else if (change.replaceGames) {
+          } else if (change?.replaceGames) {
             archive.clear();
             for (const game of change.replaceGames) archive.add(game);
-          } else if (change.finished) {
+          } else if (change?.finished) {
             archive.add(change.finished);
           }
-          const { revision, archiveRevision, active } = result;
-          session.put({ revision, archiveRevision, active }, 'current');
+          const { revision, archiveRevision, active, clockGeneration, clockWindows } = result;
+          session.put({ revision, archiveRevision, active, clockGeneration, clockWindows }, 'current');
         } catch (error) {
           operationError = error;
           tx.abort();
@@ -545,6 +567,8 @@ export async function openGameStore(options = {}) {
   let channel;
   let closed = false;
   let warning = '';
+  let clockActive = false;
+  const clock = createPlayClock({ now: options.clockNow, checkpoint: flushPlayClock });
   const listeners = new Set();
   try {
     const factory = 'indexedDB' in options ? options.indexedDB : globalThis.indexedDB;
@@ -560,9 +584,12 @@ export async function openGameStore(options = {}) {
   function publish(updated, force = false) {
     // Removing a game's moves advances the archive revision alone.
     if (updated.revision < state.revision
-      || (updated.revision === state.revision && updated.archiveRevision < state.archiveRevision)) return state;
+      || (updated.revision === state.revision && updated.archiveRevision < state.archiveRevision)
+      || (updated.revision === state.revision && updated.archiveRevision === state.archiveRevision
+        && (updated.active?.activeMs ?? -1) < (state.active?.activeMs ?? -1))) return state;
     const changed = force || updated.revision !== state.revision || updated.archiveRevision !== state.archiveRevision;
     state = updated;
+    if (clockActive) clock.watch(state.active?.id, state.clockGeneration ?? 0);
     if (changed) {
       for (const listener of listeners) {
         try { listener(state); } catch (error) { console.error(error); }
@@ -598,6 +625,8 @@ export async function openGameStore(options = {}) {
     globalThis.addEventListener?.('focus', onExternalChange);
     globalThis.document?.addEventListener('visibilitychange', onVisible);
     db.onversionchange = () => {
+      clockActive = false;
+      clock.stop();
       db.close();
       closed = true;
       warning = 'Saved game storage changed. Reload this tab to continue.';
@@ -605,12 +634,17 @@ export async function openGameStore(options = {}) {
     };
   }
 
-  async function change(modify) {
+  async function change(modify, samples = clock.sample()) {
     requireValue(!closed, 'Reload this tab to reopen saved games.');
-    if (!db) return publish(applyChange(state, modify(state)));
+    if (!db) {
+      const current = includePlayTime(state, samples);
+      const updated = applyChange(current, modify?.(current));
+      clock.saved(samples);
+      return publish(updated);
+    }
     let updated;
     try {
-      updated = await transact(db, state, modify);
+      updated = await transact(db, state, modify, samples);
     } catch (error) {
       await refresh().catch(() => {});
       const message = friendlyStorageError(error);
@@ -621,10 +655,11 @@ export async function openGameStore(options = {}) {
       }
       throw error;
     }
+    clock.saved(samples);
     const hadWarning = Boolean(warning);
     warning = '';
     publish(updated, hadWarning);
-    if (closed) return state;
+    if (closed || !modify) return state;
     if (channel) channel.postMessage(updated.revision);
     else {
       // A storage event only fires when the value changes, so both revisions are written.
@@ -635,6 +670,23 @@ export async function openGameStore(options = {}) {
     return state;
   }
 
+  function flushPlayClock() {
+    // A transaction also sees checkpoints committed by other visible windows before export.
+    return change(undefined);
+  }
+
+  function setPlayClockActive(enabled) {
+    clockActive = enabled && !closed;
+    if (clockActive) {
+      clock.watch(state.active?.id, state.clockGeneration ?? 0);
+    } else if (clock.running) {
+      const samples = clock.sample();
+      clock.stop();
+      return change(undefined, samples);
+    }
+    return Promise.resolve(state);
+  }
+
   return {
     get state() { return state; },
     get warning() { return warning; },
@@ -642,14 +694,14 @@ export async function openGameStore(options = {}) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    refresh,
+    refresh, setPlayClockActive, flushPlayClock,
     startGame({ playerColor, level }, revision = state.revision, { replaceExisting = false } = {}) {
       return change(current => {
         requireRevision(current, revision);
         requireValue(!current.active || replaceExisting, 'Finish or discard the current game first.');
         requireValue(['w', 'b'].includes(playerColor), 'Choose White or Black.');
         return { active: {
-          id: generateId(), playerColor, level: levelSnapshot(level), startedAt: now(), moves: [],
+          id: generateId(), playerColor, level: levelSnapshot(level), startedAt: now(), activeMs: 0, moves: [],
         } };
       });
     },
@@ -678,7 +730,7 @@ export async function openGameStore(options = {}) {
           current.archiveRevision === seen.archiveRevision && current.active?.id === game.id &&
           current.active.moves.length === ply + 1;
         if (!replyArrived) activeAt(current, game.id, ply, seen.revision);
-        return { active: { ...game, moves: game.moves.slice(0, index) } };
+        return { active: { ...current.active, moves: current.active.moves.slice(0, index) } };
       });
     },
     resign(id, ply, revision = state.revision) {
@@ -697,9 +749,12 @@ export async function openGameStore(options = {}) {
       });
     },
     exportBackup() {
-      // Only a record that holds a summary needs the newer format.
-      const version = state.games.some(isSummary) ? BACKUP_VERSION : 1;
-      return JSON.stringify({ format: BACKUP_FORMAT, version, active: state.active, games: state.games }, null, 2);
+      // A full disk can prevent a final checkpoint. The backup can still carry the
+      // time this tab has observed, and those samples stay available for a later save.
+      const { active, games } = includePlayTime(state, clock.sample());
+      const timed = active?.activeMs !== undefined || games.some(game => game.activeMs !== undefined);
+      const version = timed ? BACKUP_VERSION : games.some(isSummary) ? 2 : 1;
+      return JSON.stringify({ format: BACKUP_FORMAT, version, active, games }, null, 2);
     },
     /**
      * Turns the oldest games that still have their moves into summaries, in one transaction,
@@ -739,6 +794,7 @@ export async function openGameStore(options = {}) {
       });
     },
     close() {
+      const saved = setPlayClockActive(false);
       closed = true;
       listeners.clear();
       channel?.close();
@@ -746,6 +802,7 @@ export async function openGameStore(options = {}) {
       globalThis.removeEventListener?.('storage', onStorage);
       globalThis.removeEventListener?.('focus', onExternalChange);
       globalThis.document?.removeEventListener('visibilitychange', onVisible);
+      return saved;
     },
   };
 }

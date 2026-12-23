@@ -276,7 +276,9 @@ test('after an update, a record over the limit waits for an answer through reloa
     window.PocketChessAndroid = { saveFile(filename, mime, text) { window.handed = { filename, mime, text }; } };
   });
   for (const [status, outcome] of [['cancelled', 'Export canceled.'], ['saved', 'Backup saved.']]) {
+    await page.evaluate(() => { window.handed = null; });
     await question(page).getByRole('button', { name: 'Export a backup first' }).click();
+    await page.waitForFunction(() => Boolean(window.handed));
     await page.evaluate(status => window.dispatchEvent(new CustomEvent('pocketchess-export', { detail: { status } })), status);
     assert.equal(await question(page).getByRole('status').textContent(), outcome);
     assert.equal(await question(page).isVisible(), true);

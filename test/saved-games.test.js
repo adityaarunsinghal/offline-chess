@@ -246,7 +246,7 @@ test('every problem with a summary in a backup is a plain sentence, and nothing 
   const unedited = ' Choose a backup file that has not been edited.';
   const cases = [
     [edited(data => { data.version = 1; }), 'A game in this backup has missing or unexpected details.' + unedited],
-    [edited(data => { data.version = 3; }),
+    [edited(data => { data.version = 4; }),
       'This backup uses a newer format than this version of Offline Chess can read. Update the app, then import it again.'],
     [edited((_data, game) => { game.moves = undefined; delete game.plies; }), 'A game in this backup has missing or unexpected details.' + unedited],
     [edited((_data, game) => { game.note = 'kept'; }), 'A game in this backup has missing or unexpected details.' + unedited],

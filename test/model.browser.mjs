@@ -36,7 +36,8 @@ async function browserSession(t) {
       const { openGameStore, replayGame, getStats, prepareBackup } = await import('/src/model.js');
       const { LEVELS } = await import('/src/levels.js');
       window.club = LEVELS.find(level => level.id === 'club');
-      window.store = await openGameStore();
+      window.clockTick = 0;
+      window.store = await openGameStore({ clockNow: () => window.clockTick });
       window.board = () => replayGame(store.state.active);
       window.stats = () => getStats(store.state);
       window.prepareBackup = prepareBackup;
@@ -45,6 +46,67 @@ async function browserSession(t) {
   }
   return { context, open };
 }
+
+test('overlapping foreground tabs count once and reopening begins a new observed interval', async t => {
+  const { context, open } = await browserSession(t);
+  const first = await context.newPage();
+  const second = await context.newPage();
+  await open(first);
+  await open(second);
+  await first.evaluate(() => store.startGame({ playerColor: 'w', level: club }));
+  await second.waitForFunction(() => store.state.active);
+  const seenRevision = await first.evaluate(() => store.state.revision);
+  const watch = (page, at, enabled) => page.evaluate(([at, enabled]) => {
+    window.clockTick = at;
+    return store.setPlayClockActive(enabled);
+  }, [at, enabled]);
+  const checkpoint = (page, at) => page.evaluate(async at => {
+    window.clockTick = at;
+    await store.flushPlayClock();
+    return store.state.active.activeMs;
+  }, at);
+  await watch(first, 1_000, true);
+  await watch(second, 2_000, true);
+  // The window that started later commits first. Both its overlap and the earlier
+  // window's initial second must be handled even though they arrive in this order.
+  assert.equal(await checkpoint(second, 4_000), 2_000);
+  assert.equal(await checkpoint(first, 5_000), 4_000);
+  await watch(second, 5_500, false);
+  assert.equal(await second.evaluate(() => store.state.active.activeMs), 4_500);
+  assert.equal(await second.evaluate(() => store.state.revision), seenRevision);
+  // Terminate the first document without an explicit stop. Only its checkpoints survive.
+  await first.close();
+  const returned = await context.newPage();
+  await open(returned);
+  assert.equal(await returned.evaluate(() => store.state.active.activeMs), 4_500);
+  await watch(returned, 7_200_000, true);
+  await returned.evaluate(async revision => {
+    window.clockTick += 1_000;
+    await store.playMove(store.state.active.id, 0, 'e2e4', revision);
+  }, seenRevision);
+  assert.equal(await returned.evaluate(() => store.state.active.activeMs), 5_500);
+  await second.waitForFunction(() => store.state.active.moves.length === 1);
+  await watch(second, 7_201_000, true);
+  const concurrent = await Promise.all([checkpoint(second, 7_203_000), checkpoint(returned, 7_203_000)]);
+  assert.deepEqual(concurrent, [7_500, 7_500]);
+  // A failed final checkpoint remains available with its original endpoint. Retrying
+  // after an hour in the background adds only that last second.
+  await assert.rejects(returned.evaluate(async () => {
+    window.clockTick += 1_000;
+    const original = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === 'session') throw new DOMException('Injected save failure', 'QuotaExceededError');
+      return original.apply(this, args);
+    };
+    try { await store.setPlayClockActive(false); }
+    finally { IDBObjectStore.prototype.put = original; }
+  }), /storage is full/);
+  assert.equal(await returned.evaluate(() => JSON.parse(store.exportBackup()).active.activeMs), 8_500);
+  assert.equal(await checkpoint(returned, 10_804_000), 8_500);
+  await returned.evaluate(() => store.resign(store.state.active.id, 1));
+  await second.waitForFunction(() => store.state.active === null);
+  assert.equal(await second.evaluate(() => JSON.parse(store.exportBackup()).games[0].activeMs), 8_500);
+});
 
 test('two browser tabs commit one move and one finish, survive reload, and recover from a failed write', async t => {
   const { context, open } = await browserSession(t);
