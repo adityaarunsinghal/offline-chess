@@ -1,0 +1,3 @@
+• Game review repeats the selected miss comparison with a one-second pause between replays. Pause or resume it at any time. It follows your animation setting.
+• Play time counts only time on the board. It pauses in Stats, when the screen turns off and when you leave or close the app. Finished games keep their recorded elapsed time. An unfinished game starts counting from the update.
+• Backups with measured play time require Offline Chess 1.8.1 or later to restore.
