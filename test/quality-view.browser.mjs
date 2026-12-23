@@ -139,7 +139,7 @@ test('Stats and Game review rate archived player choices, retain replay during u
   }), 0, 'rating a miss must leave the displayed pieces in place');
   const board = page.locator('.pc-replay-board');
   const { bestSan } = await page.evaluate(() => window.g4Analysis);
-  const engine = choices.getByRole('button', { name: /^Engine move\b/ }).filter({ hasText: bestSan });
+  const engine = choices.getByRole('button', { name: /^Suggested move\b/ }).filter({ hasText: bestSan });
   const yourMove = choices.getByRole('button', { name: /^Your move\b.*g4/ });
   const beforeG4 = ['f3', 'e5'];
   const rules = new Chess();
@@ -167,8 +167,8 @@ test('Stats and Game review rate archived player choices, retain replay during u
     assert.ok(fits, colorScheme + ' comparison controls at 320 px');
     await engine.tap();
     assert.equal(await engine.getAttribute('aria-pressed'), 'true');
-    assert.match(await board.getAttribute('aria-label'), /engine move/i);
-    assert.equal(await page.locator('.pc-replay-caption strong').textContent(), 'Engine move · 2. ' + bestSan);
+    assert.match(await board.getAttribute('aria-label'), /suggested move/i);
+    assert.equal(await page.locator('.pc-replay-caption strong').textContent(), 'Suggested move · 2. ' + bestSan);
     await assertPosition(board, [...beforeG4, bestSan]);
     await yourMove.focus();
     await page.keyboard.press('Space');
@@ -235,7 +235,7 @@ test('Black can replay a missed checkmate from the last ply and return to the re
   const button = name => page.getByRole('button', { name, exact: true });
   const board = page.locator('.pc-replay-board');
   await button('End').click();
-  const engine = page.getByRole('button', { name: /^Engine move\b.*Qh4#/ });
+  const engine = page.getByRole('button', { name: /^Suggested move\b.*Qh4#/ });
   const played = page.getByRole('button', { name: /^Your move\b.*Nc6/ });
   await engine.waitFor();
   assert.equal(await board.locator('[data-square]').first().getAttribute('data-square'), 'h1');

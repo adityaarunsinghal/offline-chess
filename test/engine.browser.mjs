@@ -80,8 +80,8 @@ test('an engine that cannot load or crashes leaves the game as it is and offers 
   })
   async function interrupted(moves) {
     await page.getByRole('heading', { name: 'Move interrupted' }).waitFor()
-    assert.equal(await page.locator('#match-guidance').textContent(), 'The chess engine did not respond.')
-    assert.equal(await page.locator('#match-announcer').textContent(), 'Move interrupted. The chess engine did not respond.')
+    assert.equal(await page.locator('#match-guidance').textContent(), 'Your opponent didn’t respond.')
+    assert.equal(await page.locator('#match-announcer').textContent(), 'Move interrupted. Your opponent didn’t respond.')
     assert.equal(await retry.isVisible(), true)
     // No stand-in move is played for the opponent while the engine is missing.
     await page.waitForTimeout(400)

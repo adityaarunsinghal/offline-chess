@@ -477,7 +477,7 @@ async function considerBot() {
   } catch (error) {
     if (token.signal.aborted || error.name === 'AbortError' || store.state.revision !== revision) return;
     // Short enough to sit beside the retry button on a narrow phone.
-    botError = error.name === 'EngineUnavailableError' ? 'The chess engine did not respond.' : 'Your position is saved.';
+    botError = error.name === 'EngineUnavailableError' ? 'Your opponent didn’t respond.' : 'Your position is saved.';
     renderStatus();
   } finally {
     token.abort();

@@ -155,7 +155,7 @@ test('the Review score sheet marks each of your moves as its rating arrives and 
   // The stand-in supplied Nf3, even though White's knight already occupies f3.
   // Keep the rating, but do not offer an unplayable alternative.
   assert.equal(await page.locator('.pc-selected-quality').textContent(), 'Miss');
-  assert.equal(await page.getByRole('button', { name: /^Engine move/ }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: /^Suggested move/ }).count(), 0);
   assert.equal(await focused(page), 'Next miss');
   await page.keyboard.press('Enter');
   assert.equal(await caption.textContent(), '5. exd5');
@@ -192,14 +192,14 @@ test('the Review score sheet marks each of your moves as its rating arrives and 
   assert.equal(await page.locator('.pc-move-choice[aria-label^="White"] .pc-move-rating').count(), 0);
   await nextMiss.click();
   assert.equal(await caption.textContent(), '1… e5');
-  const preview = page.getByRole('button', { name: /^Engine move\b.*c5/ });
+  const preview = page.getByRole('button', { name: /^Suggested move\b.*c5/ });
   await preview.click();
   const previewLabel = await page.locator('.pc-replay-board').getAttribute('aria-label');
   await page.evaluate(() => {
     window.previewSquare = document.querySelector('.pc-replay-square[data-square="c5"]');
     window.rate([null, null, 'good']);
   });
-  assert.equal(await caption.textContent(), 'Engine move · 1… c5');
+  assert.equal(await caption.textContent(), 'Suggested move · 1… c5');
   assert.equal(await preview.getAttribute('aria-pressed'), 'true');
   assert.equal(await page.locator('.pc-replay-board').getAttribute('aria-label'), previewLabel);
   assert.ok(await preview.evaluate(button => document.activeElement === button
@@ -215,7 +215,7 @@ test('the Review score sheet marks each of your moves as its rating arrives and 
 test('Miss comparisons replay the selected move, hold its ending, and respect pause and visibility', async t => {
   const { page, errors } = await reviewFixture(t, { width: 320, height: 640 });
   const action = name => page.getByRole('button', { name, exact: true });
-  const engine = page.getByRole('button', { name: /^Engine move/ });
+  const engine = page.getByRole('button', { name: /^Suggested move/ });
   const pause = action('Pause replay'), resume = action('Resume replay');
   const board = page.locator('.pc-replay-board');
   await page.evaluate(() => {
@@ -253,7 +253,7 @@ test('Miss comparisons replay the selected move, hold its ending, and respect pa
   await page.waitForFunction(() => window.slides.filter(slide => slide.to === 'c5').length >= 2);
   const branches = await page.evaluate(() => window.slides.map(slide => slide.to));
   assert.ok(branches.slice(branches.indexOf('c5')).every(square => square === 'c5'));
-  assert.equal(await page.locator('.pc-replay-caption strong').textContent(), 'Engine move · 1… c5');
+  assert.equal(await page.locator('.pc-replay-caption strong').textContent(), 'Suggested move · 1… c5');
   assert.equal(await action('Black, move 1, e5').getAttribute('aria-current'), 'step');
   assert.equal(await board.locator('[data-square="e7"] img').count(), 1);
   assert.equal(await pause.evaluate(button => {

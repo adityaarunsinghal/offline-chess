@@ -49,7 +49,7 @@ function fallbackMove(legalMoves) {
 // until the deadline. A weaker mover must not stand in for the opponent the game is rated
 // against, so the caller offers a retry instead.
 function engineUnavailable() {
-  const error = new Error('The chess engine did not respond.')
+  const error = new Error('Your opponent didn’t respond.')
   error.name = 'EngineUnavailableError'
   return error
 }

@@ -13,11 +13,11 @@ function captureSquare(move) {
   return move.isEnPassant() ? move.to[0] + move.from[1] : move.to;
 }
 
-function drawDescription(position, opponent) {
-  if (position.isStalemate()) return 'stalemates ' + opponent + ' and draws the game';
-  if (position.isThreefoldRepetition()) return 'draws the game by threefold repetition';
-  if (position.isDrawByFiftyMoves()) return 'draws the game under the fifty-move rule';
-  if (position.isInsufficientMaterial()) return 'leaves neither side with enough material to checkmate';
+function drawDescription(position) {
+  if (position.isStalemate()) return 'draws by stalemate';
+  if (position.isThreefoldRepetition()) return 'draws by threefold repetition';
+  if (position.isDrawByFiftyMoves()) return 'draws under the fifty-move rule';
+  if (position.isInsufficientMaterial()) return 'draws by insufficient material';
   return null;
 }
 
@@ -37,9 +37,9 @@ function restoreHistory(position, played, alternative, moves, plyIndex) {
   return replay.fen() === played.before && !replay.isGameOver() ? replay : null;
 }
 
-function branch(position, move, opponent) {
+function branch(position, move) {
   position.move(move);
-  const draw = drawDescription(position, opponent);
+  const draw = drawDescription(position);
   const replies = draw || move.san.endsWith('#') ? [] : position.moves({ verbose: true });
   position.undo();
   return { draw, replies };
@@ -56,56 +56,57 @@ function answerToCheck(position, alternative, check) {
 
 // Look only at legal replies on the two boards. A possible capture is evidence that a piece
 // can be taken on the next move, even when the resulting exchange has no known outcome.
-function exposedPiece(played, alternative, playedReplies, alternativeReplies, opponent) {
+function exposedPiece(played, alternative, playedReplies, alternativeReplies, recordedReply) {
+  let threatened;
   for (const move of [alternative, played]) {
     if (!['n', 'b', 'r', 'q'].includes(move.piece)) continue;
     // Castling also relocates the rook. Only compare a tracked piece if its square is known.
     if (move.piece === 'r' && [played, alternative].some(choice => choice.isKingsideCastle() || choice.isQueensideCastle())) continue;
     const playedSquare = move.from === played.from ? played.to : move.from;
     const alternativeSquare = move.from === alternative.from ? alternative.to : move.from;
-    const capture = playedReplies.find(reply => reply.captured === move.piece && reply.to === playedSquare);
-    if (capture && !alternativeReplies.some(reply => reply.captured === move.piece && reply.to === alternativeSquare)) {
+    if (playedReplies.some(reply => reply.captured === move.piece && reply.to === playedSquare)
+        && !alternativeReplies.some(reply => reply.captured === move.piece && reply.to === alternativeSquare)) {
       const piece = pieceNames[move.piece];
-      return `After ${played.san}, ${opponent} can take your ${piece} on ${playedSquare} with ${capture.san}. After ${alternative.san}, ${opponent} has no immediate capture of that ${piece}.`;
+      const taken = recordedReply?.captured === move.piece && recordedReply.to === playedSquare;
+      if (taken) return `You could have saved your ${piece}.`;
+      threatened ??= piece;
     }
   }
-  return null;
+  return threatened ? `You could have protected your ${threatened}.` : null;
 }
 
-function explain(position, played, alternative, result) {
-  const mover = played.color === 'w' ? 'White' : 'Black';
-  const opponent = played.color === 'w' ? 'Black' : 'White';
-  const { draw: playedDraw, replies: playedReplies } = branch(position, played, opponent);
+function explain(position, played, alternative, result, recordedReply) {
+  const { draw: playedDraw, replies: playedReplies } = branch(position, played);
   if (alternative.san.endsWith('#')) {
     if (result.reason === 'allows-mate') return null;
-    const mate = `${alternative.san} checkmates ${opponent} immediately.`;
+    const mate = `You had mate in one with ${alternative.san}.`;
     return playedDraw ? `${mate} ${played.san} ${playedDraw}.` : mate;
   }
 
-  const { draw: alternativeDraw, replies: alternativeReplies } = branch(position, alternative, opponent);
+  const { draw: alternativeDraw, replies: alternativeReplies } = branch(position, alternative);
   if (result.reason === 'missed-mate' && alternativeDraw || result.reason === 'allows-mate' && playedDraw) return null;
   const matingReply = playedReplies.find(reply => reply.san.endsWith('#'));
   const alternativeAllowsMateInOne = alternativeReplies.some(reply => reply.san.endsWith('#'));
   if (alternativeAllowsMateInOne && (result.reason === 'missed-mate' || result.reason === 'allows-mate')) return null;
   if (matingReply && !alternativeAllowsMateInOne) {
-    const mate = `After ${played.san}, ${opponent} can checkmate with ${matingReply.san}.`;
+    const mate = `You allowed mate in one with ${matingReply.san}.`;
     if (alternativeDraw) return `${mate} ${alternative.san} ${alternativeDraw}.`;
     const check = alternativeReplies.find(reply => reply.lan === matingReply.lan && reply.san.endsWith('+'));
     const answer = check && answerToCheck(position, alternative, check);
-    if (answer) return `${mate} After ${alternative.san}, ${mover} can answer ${check.san} with ${answer}.`;
-    return `${mate} ${alternative.san} prevents mate on the next move.`;
+    if (answer) return `${mate} After ${alternative.san}, ${answer} answers ${check.san}.`;
+    return `${mate} ${alternative.san} prevents it.`;
   }
 
   if (result.reason === 'missed-mate') {
-    const mate = `The engine found a forced checkmate for ${mover} after ${alternative.san}.`;
-    return playedDraw ? `${played.san} ${playedDraw}. ${mate}` : `${mate} It found no such win after ${played.san}.`;
+    const mate = `Analysis found a forced mate for you after ${alternative.san}.`;
+    return playedDraw ? `${played.san} ${playedDraw}. ${mate}` : mate;
   }
   if (result.reason === 'allows-mate') {
-    const mate = `The engine found a forced checkmate for ${opponent} after ${played.san}.`;
-    return alternativeDraw ? `${mate} ${alternative.san} ${alternativeDraw}.` : `${mate} It found no such mate after ${alternative.san}.`;
+    const mate = `Analysis found a forced mate against you after ${played.san}.`;
+    return alternativeDraw ? `${mate} ${alternative.san} ${alternativeDraw}.` : mate;
   }
 
-  const exposed = !alternativeDraw && exposedPiece(played, alternative, playedReplies, alternativeReplies, opponent);
+  const exposed = !alternativeDraw && exposedPiece(played, alternative, playedReplies, alternativeReplies, recordedReply);
   if (exposed) return exposed;
   let detail = '';
   if (playedDraw && !alternativeDraw) {
@@ -113,15 +114,15 @@ function explain(position, played, alternative, result) {
   } else if (alternativeDraw && !playedDraw) {
     detail = `${alternative.san} ${alternativeDraw}. `;
   } else if (alternative.captured && (alternative.captured !== played.captured || captureSquare(alternative) !== captureSquare(played))) {
-    detail = `${alternative.san} captures the ${pieceNames[alternative.captured]} on ${captureSquare(alternative)}${alternative.san.endsWith('+') ? ' with check' : ''}. `;
+    return `You could have taken the ${pieceNames[alternative.captured]} on ${captureSquare(alternative)}${alternative.san.endsWith('+') ? ' with check' : ''}.`;
   } else if (alternative.san.endsWith('+') && !played.san.endsWith('+') && !alternativeDraw) {
-    detail = `${alternative.san} checks the king, so ${opponent} must answer the check immediately. `;
+    detail = 'You could have given check. ';
   }
   if (Number.isFinite(result.lossCp)) {
     const pawns = Math.round(result.lossCp / 10) / 10;
-    return detail + `The engine rated ${mover}’s position after ${alternative.san} about ${pawns} ${pawns === 1 ? 'pawn' : 'pawns'} better than after ${played.san}.`;
+    return detail + `Analysis rates ${alternative.san} about ${pawns} ${pawns === 1 ? 'pawn' : 'pawns'} better.`;
   }
-  return detail || `The engine preferred the position after ${alternative.san} to the one after ${played.san}.`;
+  return detail || `Analysis favors ${alternative.san}.`;
 }
 
 export function buildMissReview(playedMove, result, moves = [], plyIndex = 0) {
@@ -147,6 +148,6 @@ export function buildMissReview(playedMove, result, moves = [], plyIndex = 0) {
     return null;
   }
   if (!position) return null;
-  const explanation = explain(position, played, alternative, result);
+  const explanation = explain(position, played, alternative, result, moves[plyIndex + 1]);
   return explanation ? { alternative, explanation: explanation.trim() } : null;
 }

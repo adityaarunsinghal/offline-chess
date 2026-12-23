@@ -32,9 +32,9 @@ const groups = {
     movesPerGame: ['Moves per game', 'Your moves divided by completed games.', 'moves/game'],
   },
   'Move quality': {
-    best: ['Best moves', 'Moves marked Best by the engine.', 'moves'],
-    good: ['Good moves', 'Moves marked Good by the engine.', 'moves'],
-    miss: ['Misses', 'Moves marked Miss by the engine.', 'moves'],
+    best: ['Best moves', 'Your top-rated moves, including ties.', 'moves'],
+    good: ['Good moves', 'Your moves rated Good.', 'moves'],
+    miss: ['Misses', 'Your moves rated Miss.', 'moves'],
     forced: ['Forced moves', 'Moves with only one legal choice.', 'moves'],
     bestRate: ['Best move rate', 'Best moves divided by analyzed moves with a choice.', '%'],
     goodRate: ['Good move rate', 'Good moves divided by analyzed moves with a choice.', '%'],

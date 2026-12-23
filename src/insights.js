@@ -408,7 +408,7 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
     return control;
   }
   const playedButton = comparisonButton('Your move', false);
-  const engineButton = comparisonButton('Engine move', true);
+  const engineButton = comparisonButton('Suggested move', true);
   const playback = button('pc-replay-toggle', undefined, () => {
     paused = !paused;
     stopBoardMotion(board);
@@ -475,7 +475,7 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
   function showPosition(move) {
     const position = new Chess(move?.after ?? startingFen);
     const notation = move ? moveLabel(current - 1, move) : 'Starting position';
-    const title = viewingEngine ? 'Engine move · ' + notation : notation;
+    const title = viewingEngine ? 'Suggested move · ' + notation : notation;
     paintBoard(board, position, move, record.playerColor, title, pieceUrl);
     const turn = viewingEngine ? 'Preview' : current === moves.length ? 'Final position' : turnLabel(position.turn()) + ' to move';
     positionLabel.replaceChildren(element('strong', null, title), element('span', null, turn));
