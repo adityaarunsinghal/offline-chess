@@ -426,8 +426,8 @@ test('lowering the limit asks first, then Stats, Trends and Game history show th
   await dialogClosed(page);
   await analyzed(page);
   const before = { stats: await statsView(page), trends: await trendsView(page) };
-  assert.equal(before.trends.statistics, 23);
-  assert.equal(Object.keys(before.trends.charts).length, 23 * 5);
+  assert.equal(before.trends.statistics, 25);
+  assert.equal(Object.keys(before.trends.charts).length, 25 * 5);
   assert.equal(before.stats.history.length, 30);
   assert.equal(await page.getByRole('button', { name: 'Review' }).count() > 0, true);
 
@@ -489,12 +489,12 @@ test('lowering the limit asks first, then Stats, Trends and Game history show th
   assert.deepEqual(rows, [...Array(25).fill(['', 'Review']), ...Array(5).fill(['Moves not kept', ''])]);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 
-  // The backup is version 2 and holds both kinds of game.
+  // The split review counts in these summaries require version 4.
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export backup' }).click();
   const text = await readFile(await (await download).path(), 'utf8');
   const exported = JSON.parse(text);
-  assert.equal(exported.version, 2);
+  assert.equal(exported.version, 4);
   assert.deepEqual(exported.games, record);
   assert.deepEqual(Object.keys(exported.games[0]), ['id', 'playerColor', 'level', 'startedAt', 'plies', 'opening', 'result', 'reason', 'endedAt', 'review']);
   const reviewed = Object.values(exported.games[0].review).slice(1).reduce((sum, value) => sum + value, 0);

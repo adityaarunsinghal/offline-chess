@@ -1,9 +1,9 @@
 // Shared by the saved-games tests. Not a test file itself.
 import { Chess } from 'chess.js';
 import { LEVELS } from '../src/levels.js';
+import { QUALITY_VERSION } from '../src/quality-engine.js';
 
-export const REVIEW_METHOD = 'garbo-review-2-depth3-quiescence-win10';
-const kinds = ['best', 'good', 'miss', 'forced'];
+export const LEGACY_METHOD = 'garbo-review-3-adaptive4-lines-win10';
 
 function generator(seed) {
   return () => {
@@ -95,14 +95,16 @@ function playerMoves(game) {
 }
 
 /** A complete review of each game: every one of the player's moves in exactly one category. */
-export function makeReviews(games, { seed = 7, method = REVIEW_METHOD } = {}) {
+export function makeReviews(games, { seed = 7, method = QUALITY_VERSION } = {}) {
   const random = generator(seed);
   const reviews = new Map();
   for (const game of games) {
-    const review = { game, method, best: 0, good: 0, miss: 0, forced: 0 };
+    const review = { game, method, best: 0, ...(method === LEGACY_METHOD ? { good: 0 } : { great: 0, ok: 0 }), miss: 0, forced: 0 };
     for (let move = 0; move < playerMoves(game); move++) {
       const roll = random();
-      review[kinds[roll < 0.42 ? 0 : roll < 0.78 ? 1 : roll < 0.94 ? 2 : 3]]++;
+      let category = roll < 0.42 ? 'best' : roll < 0.61 ? 'great' : roll < 0.78 ? 'ok' : roll < 0.94 ? 'miss' : 'forced';
+      if (method === LEGACY_METHOD && (category === 'great' || category === 'ok')) category = 'good';
+      review[category]++;
     }
     reviews.set(game.id, review);
   }
@@ -110,7 +112,9 @@ export function makeReviews(games, { seed = 7, method = REVIEW_METHOD } = {}) {
 }
 
 export function backupText(games, active = null) {
-  const version = games.some(game => game.moves === undefined) ? 2 : 1;
+  const hasSplit = games.some(game => game.review && 'great' in game.review);
+  const timed = active?.activeMs !== undefined || games.some(game => game.activeMs !== undefined);
+  const version = hasSplit ? 4 : timed ? 3 : games.some(game => game.moves === undefined) ? 2 : 1;
   return JSON.stringify({ format: 'pocket-chess', version, active, games });
 }
 

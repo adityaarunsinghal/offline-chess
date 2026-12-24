@@ -38,7 +38,7 @@ async function session(t) {
       window.calls = [];
       // A stand-in for the engine that rates each move from the move itself, so a review is
       // quick and comes out the same in every tab.
-      window.rate = played => ['best', 'good', 'good', 'miss', 'best', 'forced', 'good', 'best'][(played.charCodeAt(0) + played.charCodeAt(3) * 3) % 8];
+      window.rate = played => ['best', 'great', 'ok', 'miss', 'best', 'forced', 'ok', 'best'][(played.charCodeAt(0) + played.charCodeAt(3) * 3) % 8];
       window.result = played => {
         const category = rate(played);
         return { category, bestMove: played, bestSan: played, lossCp: category === 'forced' ? null : 0,
@@ -143,7 +143,7 @@ test('with the real review store, every derived figure is identical before and a
       different: differences(before, after),
       counts: model.savedCounts(store.state.games),
       // Each summary carries exactly the counts its game had in the review store.
-      summaryCountsMatch: summaries.every((summary, index) => ['best', 'good', 'miss', 'forced']
+      summaryCountsMatch: summaries.every((summary, index) => model.REVIEW_KINDS
         .every(kind => summary.review[kind] === perGameBefore[index][kind]) && summary.review.method === QUALITY_VERSION),
       useBefore, useAfter: await quality.storageUse(),
       revisionsUnchanged: store.state.revision === revisions[0], archiveRevision: store.state.archiveRevision - revisions[1],
@@ -157,9 +157,9 @@ test('with the real review store, every derived figure is identical before and a
   assert.equal(receipt.slimmed, 250);
   assert.deepEqual(receipt.counts, { full: 50, summaries: 250 });
   assert.deepEqual(receipt.different, []);
-  // Stats and Game history, Activity for three periods, 23 statistics for three periods and
+  // Stats and Game history, Activity for three periods, 27 statistics for three periods and
   // every filter choice, and the Move quality totals and per-game counts.
-  assert.equal(receipt.items, 2 + 3 + 23 * 3 * receipt.choices + 2);
+  assert.equal(receipt.items, 2 + 3 + 27 * 3 * receipt.choices + 2);
   assert.ok(receipt.choices > 100);
   assert.equal(receipt.summaryCountsMatch, true);
   assert.equal(receipt.totals.status, 'complete');
@@ -261,8 +261,8 @@ test('two tabs never slim a game twice or more than was confirmed, a failed writ
   await open(first);
   const reopened = await first.evaluate(() => ({ ids: store.state.games.map(game => game.id), summaries: store.state.games.filter(model.isSummary).length,
     stats: JSON.stringify(model.getStats(store.state)), version: JSON.parse(store.exportBackup()).version }));
-  // The new active game carries its measured play time beside these legacy summaries.
-  assert.deepEqual(reopened, { ids, summaries: 11, stats: seen.stats, version: 3 });
+  // The new active game carries its measured play time beside the split summaries.
+  assert.deepEqual(reopened, { ids, summaries: 11, stats: seen.stats, version: 4 });
   assert.equal(await second.evaluate(() => store.state.games.filter(model.isSummary).length), 11);
 });
 
@@ -321,9 +321,9 @@ test('a game that loses its moves before its review is finished keeps what was c
 
   assert.deepEqual([receipt.partial.analyzed, receipt.partial.total], [2, 4]);
   assert.deepEqual(receipt.slimmed, ['first']);
-  const { best, good, miss, forced } = receipt.partial;
-  assert.deepEqual(receipt.summary.review, { method: receipt.summary.review.method, best, good, miss, forced });
-  assert.equal(best + good + miss + forced, 2);
+  const { best, great, ok, miss, forced } = receipt.partial;
+  assert.deepEqual(receipt.summary.review, { method: receipt.summary.review.method, best, great, ok, miss, forced });
+  assert.equal(best + great + ok + miss + forced, 2);
   // Nine moves in all. Two of the first game's four were rated. The other two can never be.
   assert.match(receipt.paused, /^2 \/ 9 of your moves analyzed · Analysis paused · 5 pending · 2 cannot be analyzed in games saved without moves/);
   assert.match(receipt.finished, /^7 \/ 9 of your moves analyzed · 2 cannot be analyzed in games saved without moves/);
@@ -337,11 +337,11 @@ test('a game that loses its moves before its review is finished keeps what was c
   assert.deepEqual([receipt.reReviewed, receipt.staleRemoved, receipt.cached], [0, true, 2]);
 });
 
-test('upgrading from 1.8.3 keeps the longest exact saved prefix when a game loses its moves', async t => {
+test('upgrading from 1.9.0 keeps the longest exact saved prefix when a game loses its moves', async t => {
   const { context, open } = await session(t);
   const page = await context.newPage();
   await open(page);
-  const earlier = 'garbo-review-2-depth3-quiescence-win10';
+  const earlier = 'garbo-review-3-adaptive4-lines-win10';
   const moves = ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4', 'g8f6', 'd2d3'];
   const games = ['at-launch', 'interrupted', 'caught-up', 'replaced'].map((id, index) => ({
     id, playerColor: 'w', level: { id: 'club', name: 'Club', rating: 1250 }, moves,
@@ -351,9 +351,11 @@ test('upgrading from 1.8.3 keeps the longest exact saved prefix when a game lose
     await store.replaceBackup(text);
     const [immediate, interrupted, caughtUp, replaced] = store.state.games;
     const oldKey = game => JSON.stringify([earlier, game.id, game.playerColor, game.moves.join(' ')]);
-    const old = completeReview(immediate).map(move => ({ ...move, category: 'miss', lossCp: 300 }));
+    const old = completeReview(immediate).map((move, i) => ({ ...move, category: i === 0 ? 'miss' : 'good', lossCp: i === 0 ? 300 : 20 }));
     await inCache('readwrite', cache => {
-      cache.put([old[0], old[1], {}, old[3]], oldKey(immediate));
+      // Each method stops at its own first unsupported grade, even when the other one recognizes it.
+      cache.put(old, reviewKey(immediate));
+      cache.put([old[0], old[1], { ...old[2], category: 'great' }, old[3]], oldKey(immediate));
       cache.put(old, oldKey(interrupted));
       cache.put(old.slice(0, 2), oldKey(caughtUp));
       for (const game of [immediate, replaced]) {
@@ -376,7 +378,7 @@ test('upgrading from 1.8.3 keeps the longest exact saved prefix when a game lose
     await reviewTwo(interrupted);
     await slim(quality, { keep: 2, single: true });
     await reviewTwo(caughtUp);
-    const { best, good, miss, forced } = quality.summary(caughtUp);
+    const { best, great, ok, miss, forced } = quality.summary(caughtUp);
     await slim(quality, { keep: 1, single: true });
     const folded = store.state.games.map(game => game.review);
     const keys = await inCache('readonly', cache => cache.getAllKeys());
@@ -384,7 +386,7 @@ test('upgrading from 1.8.3 keeps the longest exact saved prefix when a game lose
     quality.close();
     // An imported archive can contain only summaries. A late writer leaves a review behind.
     const summaries = [...store.state.games.slice(0, 3), model.summarizeGame(replaced, replacement)];
-    await store.replaceBackup(JSON.stringify({ format: 'pocket-chess', version: 2, games: summaries, active: null }));
+    await store.replaceBackup(JSON.stringify({ format: 'pocket-chess', version: 4, games: summaries, active: null }));
     await inCache('readwrite', cache => { cache.put(old, oldKey(interrupted)); });
     const reopened = createQualityStore({ createEngine: mockEngine });
     reopened.setGames(store.state.games);
@@ -392,18 +394,20 @@ test('upgrading from 1.8.3 keeps the longest exact saved prefix when a game lose
     const remaining = await reopened.storageUse();
     const totals = reopened.summary();
     reopened.close();
-    return { current: QUALITY_VERSION, beforeStats, replacement, folded, exactRemoved, caughtUp: { best, good, miss, forced },
+    return { current: QUALITY_VERSION, beforeStats, replacement, folded, exactRemoved, caughtUp: { best, great, ok, miss, forced },
       remaining, totals };
   }, { text: backupText(games), earlier });
 
   assert.notEqual(receipt.current, earlier);
-  assert.deepEqual(receipt.replacement, { method: receipt.current, best: 0, good: 0, miss: 0, forced: 0 });
-  assert.deepEqual(receipt.beforeStats, { method: earlier, best: 0, good: 0, miss: 2, forced: 0 });
-  assert.deepEqual(receipt.folded[1], { method: earlier, best: 0, good: 0, miss: 4, forced: 0 });
+  assert.deepEqual(receipt.replacement, { method: receipt.current, best: 0, great: 0, ok: 0, miss: 0, forced: 0 });
+  assert.deepEqual(receipt.beforeStats, { method: earlier, best: 0, good: 1, miss: 1, forced: 0 });
+  assert.deepEqual(receipt.folded[1], { method: earlier, best: 0, good: 3, miss: 1, forced: 0 });
   assert.deepEqual(receipt.folded[2], { method: receipt.current, ...receipt.caughtUp });
   assert.equal(Object.values(receipt.caughtUp).reduce((sum, value) => sum + value, 0), 2);
   assert.equal(receipt.exactRemoved, true);
   assert.deepEqual([receipt.totals.total, receipt.totals.analyzed, receipt.totals.unavailable, receipt.totals.earlier], [16, 8, 8, 6]);
+  assert.equal(receipt.totals.good, 4);
+  assert.equal(receipt.totals.decisions, receipt.totals.analyzed - receipt.totals.forced);
   assert.deepEqual(receipt.remaining, { games: 0, bytes: 0 });
 });
 
@@ -451,7 +455,8 @@ test('after a change of review method a summary keeps its counts once, and games
   assert.deepEqual([receipt.kept.analyzed, receipt.kept.total, receipt.kept.earlier], [4, 4, 0]);
   assert.deepEqual([receipt.totals.analyzed, receipt.totals.total, receipt.totals.unavailable, receipt.totals.earlier, receipt.totals.pending, receipt.totals.status],
     [7, 8, 1, 3, 0, 'complete']);
-  assert.equal(receipt.totals.best + receipt.totals.good + receipt.totals.miss + receipt.totals.forced, 7);
+  assert.equal(receipt.totals.best + receipt.totals.great + receipt.totals.ok + receipt.totals.good + receipt.totals.miss, receipt.totals.decisions);
+  assert.equal(receipt.totals.decisions + receipt.totals.forced, 7);
   assert.match(receipt.coverage, /^7 \/ 8 of your moves analyzed · 1 cannot be analyzed in games saved without moves/);
   assert.equal(receipt.note, '3 of these moves were rated by an earlier version of this method, in games saved without moves, and cannot be rated again.');
 });

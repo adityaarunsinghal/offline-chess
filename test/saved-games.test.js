@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { LEVELS } from '../src/levels.js';
+import { QUALITY_VERSION } from '../src/quality-engine.js';
 import {
   getStats, halfMoveCount, isSummary, openGameStore, openingMoves, playerMoveCount, prepareBackup,
-  REVIEW_KINDS, savedCounts, summarizeGame, validateBackup,
+  reviewedMoveCount, REVIEW_KINDS, savedCounts, summarizeGame, validateBackup,
 } from '../src/model.js';
 import { approximateSize, gamesOverLimit, limitValue, readLimit, recordBytes, savedGamesLimit, savedGamesLine } from '../src/retention.js';
 import { trendMetrics } from '../src/trends.js';
-import { backupText, makeArchive, makeReviews, REVIEW_METHOD } from './archive-fixture.js';
+import { backupText, LEGACY_METHOD, makeArchive, makeReviews } from './archive-fixture.js';
 import { derivedOutput, differences, filterChoices, PERIODS } from './derived-output.js';
 
 const club = LEVELS.find(level => level.id === 'club');
@@ -27,14 +28,15 @@ function reviewStandIn(games, reviews) {
   function one(game) {
     const review = isSummary(game) ? game.review : reviews.get(game.id);
     const total = playerMoveCount(game);
-    const decisions = review.best + review.good + review.miss;
-    const analyzed = decisions + review.forced;
-    return { best: review.best, good: review.good, miss: review.miss, forced: review.forced, total, decisions, analyzed, warning: '' };
+    const analyzed = reviewedMoveCount(review);
+    const decisions = analyzed - review.forced;
+    return { best: review.best, great: review.great ?? 0, ok: review.ok ?? 0, good: review.good ?? 0,
+      miss: review.miss, forced: review.forced, total, decisions, analyzed, warning: '' };
   }
   return {
     summary(game) {
       if (game) return one(game);
-      const sum = { best: 0, good: 0, miss: 0, forced: 0, total: 0, decisions: 0, analyzed: 0, warning: '' };
+      const sum = { best: 0, great: 0, ok: 0, good: 0, miss: 0, forced: 0, total: 0, decisions: 0, analyzed: 0, warning: '' };
       for (const each of games) for (const [key, value] of Object.entries(one(each))) if (key !== 'warning') sum[key] += value;
       return sum;
     },
@@ -50,7 +52,7 @@ test('a summary holds exactly the stated fields and is a fraction of the size of
   assert.deepEqual(summary, {
     id: game.id, playerColor: 'b', level: game.level, startedAt: game.startedAt,
     plies: game.moves.length, opening: game.moves.slice(0, 2), result: game.result, reason: game.reason, endedAt: game.endedAt,
-    review: { method: REVIEW_METHOD, ...Object.fromEntries(REVIEW_KINDS.map(kind => [kind, reviews.get(game.id)[kind]])) },
+    review: { method: QUALITY_VERSION, ...Object.fromEntries(REVIEW_KINDS.map(kind => [kind, reviews.get(game.id)[kind]])) },
   });
   assert.equal(REVIEW_KINDS.reduce((sum, kind) => sum + summary.review[kind], 0), playerMoveCount(game));
   // As White, the opening is the player's first move alone. A game with no move has none.
@@ -68,6 +70,7 @@ test('a summary holds exactly the stated fields and is a fraction of the size of
   }
   // A review that counts more moves than the player made is refused, as is a second summary.
   assert.throws(() => summarizeGame(game, { ...reviews.get(game.id), best: 500 }), /cannot be saved without its moves/);
+  assert.throws(() => summarizeGame(game, { ...reviews.get(game.id), good: 0 }), /cannot be saved without its moves/);
   assert.throws(() => summarizeGame(summary, summary.review), /cannot be saved without its moves/);
 });
 
@@ -162,7 +165,7 @@ test('rating, record, streaks, Activity, every Trends statistic with every filte
   const before = derivedOutput(games, reviewStandIn(games, reviews), now);
 
   const choices = filterChoices(games);
-  assert.equal(trendMetrics.length, 23);
+  assert.equal(trendMetrics.length, 27);
   assert.equal(before.size, 2 + PERIODS.length + trendMetrics.length * PERIODS.length * choices.length + 2);
   // The record exercises what it claims to: every way of ending, both colours and every opponent.
   assert.deepEqual([...new Set(games.map(game => game.reason))].sort(),
@@ -193,9 +196,9 @@ test('rating, record, streaks, Activity, every Trends statistic with every filte
   assert.ok(!changed.includes('stats') && !changed.some(name => name.startsWith('trend rating ')));
 });
 
-test('a record without summaries exports as version 1, one with summaries as version 2, and both import whole', async t => {
+test('a record without summaries exports as version 1, one with legacy summaries as version 2, and both import whole', async t => {
   const games = makeArchive(30);
-  const reviews = makeReviews(games);
+  const reviews = makeReviews(games, { method: LEGACY_METHOD });
   const store = await memoryStore(t, games);
   const versionOne = store.exportBackup();
   assert.equal(JSON.parse(versionOne).version, 1);
@@ -226,6 +229,30 @@ test('a record without summaries exports as version 1, one with summaries as ver
   assert.deepEqual(JSON.parse(restored.exportBackup()), JSON.parse(fixture));
 });
 
+test('split summaries select version 4 and round-trip beside legacy counts, timed games and an unfinished position', async t => {
+  const games = makeArchive(8);
+  const [first, second] = games;
+  const legacy = summarizeGame(first, makeReviews([first], { method: LEGACY_METHOD }).get(first.id));
+  const split = summarizeGame({ ...second, activeMs: 3210, partialPlayTime: true },
+    { method: QUALITY_VERSION, best: 1, great: 2, ok: 1, miss: 1, forced: 1 });
+  assert.ok(legacy.review.good > 0);
+  const active = { id: 'live', playerColor: 'w', level: first.level, moves: ['e2e4'], startedAt: 20, activeMs: 400 };
+  const record = [legacy, split, ...games.slice(2)];
+  const store = await memoryStore(t, record, active);
+  const text = store.exportBackup();
+  const data = JSON.parse(text);
+  assert.deepEqual(data, { format: 'pocket-chess', version: 4, games: record, active });
+  assert.deepEqual(validateBackup(text).games, record);
+  await store.replaceBackup(await prepareBackup(text));
+  assert.equal(store.exportBackup(), text);
+  assert.deepEqual(store.state.games[0].review, legacy.review);
+  assert.deepEqual(store.state.games[1].review, split.review);
+  assert.deepEqual(store.state.active, active);
+  // A timed backup containing only the legacy count shape still reads in version 3.
+  await store.replaceBackup(JSON.stringify({ ...data, version: 3, games: [legacy] }));
+  assert.deepEqual(JSON.parse(store.exportBackup()), { ...data, version: 3, games: [legacy] });
+});
+
 test('every problem with a summary in a backup is a plain sentence, and nothing is imported', async t => {
   const games = makeArchive(30);
   const reviews = makeReviews(games);
@@ -246,8 +273,9 @@ test('every problem with a summary in a backup is a plain sentence, and nothing 
   const unedited = ' Choose a backup file that has not been edited.';
   const cases = [
     [edited(data => { data.version = 1; }), 'A game in this backup has missing or unexpected details.' + unedited],
-    [edited(data => { data.version = 4; }),
+    [edited(data => { data.version = 5; }),
       'This backup uses a newer format than this version of Offline Chess can read. Update the app, then import it again.'],
+    ...[2, 3].map(version => [edited(data => { data.version = version; }), subject + ' has an invalid move review.' + unedited]),
     [edited((_data, game) => { game.moves = undefined; delete game.plies; }), 'A game in this backup has missing or unexpected details.' + unedited],
     [edited((_data, game) => { game.note = 'kept'; }), 'A game in this backup has missing or unexpected details.' + unedited],
     [edited((_data, game) => { game.id = 'no spaces allowed'; }), subject + ' has an invalid ID.' + unedited],
@@ -268,7 +296,7 @@ test('every problem with a summary in a backup is a plain sentence, and nothing 
     // The side that made the last move gave mate, so the winner follows from the number of half-moves.
     [edited(data => { data.games[mate].result = data.games[mate].result === 'win' ? 'loss' : 'win'; }),
       subject + ' has a result that does not match how it ended.' + unedited],
-    [edited(data => { data.games[mate].plies = 3; data.games[mate].review = { ...data.games[mate].review, best: 0, good: 0, miss: 0, forced: 0 }; }),
+    [edited(data => { data.games[mate].plies = 3; data.games[mate].review = { ...data.games[mate].review, best: 0, great: 0, ok: 0, miss: 0, forced: 0 }; }),
       subject + ' has a result that does not match how it ended.' + unedited],
     [edited(data => { Object.assign(data.games[resigned], { reason: 'repetition', result: 'draw', plies: 6 }); }),
       subject + ' has a result that does not match how it ended.' + unedited],
@@ -277,8 +305,10 @@ test('every problem with a summary in a backup is a plain sentence, and nothing 
     [edited((_data, game) => { delete game.review.method; }), subject + ' has an invalid move review.' + unedited],
     [edited((_data, game) => { game.review.method = 'two words'; }), subject + ' has an invalid move review.' + unedited],
     [edited((_data, game) => { game.review.best = -1; }), subject + ' has an invalid move review.' + unedited],
-    [edited((_data, game) => { game.review.good = '4'; }), subject + ' has an invalid move review.' + unedited],
-    [edited((_data, game) => { game.review.great = 1; }), subject + ' has an invalid move review.' + unedited],
+    [edited((_data, game) => { game.review.great = '4'; }), subject + ' has an invalid move review.' + unedited],
+    [edited((_data, game) => { game.review.good = 0; }), subject + ' has an invalid move review.' + unedited],
+    [edited((_data, game) => { delete game.review.ok; }), subject + ' has an invalid move review.' + unedited],
+    [edited((_data, game) => { game.review.ok = 0.5; }), subject + ' has an invalid move review.' + unedited],
     [edited((_data, game) => { game.review.miss += 1; }), subject + ' has more reviewed moves than you played.' + unedited],
     [edited(data => { data.games.push(data.games.shift()); }), subject + ' comes after a game that has its moves.' + unedited],
     [edited(data => { data.games[1] = { ...data.games[0] }; }), 'This backup contains the same game twice.' + unedited],
@@ -294,7 +324,7 @@ test('every problem with a summary in a backup is a plain sentence, and nothing 
   }
   assert.equal(store.exportBackup(), text);
   // Fewer reviewed moves than moves played is a truthful record of an unfinished review.
-  const unreviewed = edited((_data, game) => { Object.assign(game.review, { best: 0, good: 0, miss: 0, forced: 0 }); });
+  const unreviewed = edited((_data, game) => { Object.assign(game.review, { best: 0, great: 0, ok: 0, miss: 0, forced: 0 }); });
   assert.equal(validateBackup(unreviewed).games[0].review.best, 0);
 });
 
@@ -302,7 +332,7 @@ test('the size and count caps still apply to a version 2 backup, and 100,000 sum
   const summary = index => ({
     id: 'summary-' + index, playerColor: index % 2 ? 'b' : 'w', level: { id: 'club', name: 'Club', rating: 1250 },
     startedAt: 1000 + index, plies: 40, opening: index % 2 ? ['e2e4', 'c7c5'] : ['d2d4'], result: 'loss', reason: 'resignation',
-    endedAt: 2000 + index, review: { method: REVIEW_METHOD, best: 8, good: 7, miss: 4, forced: 1 },
+    endedAt: 2000 + index, review: { method: LEGACY_METHOD, best: 8, good: 7, miss: 4, forced: 1 },
   });
   const overfull = JSON.stringify({ format: 'pocket-chess', version: 2, active: null, games: Array.from({ length: 100001 }, (_, index) => summary(index)) });
   await assert.rejects(prepareBackup(overfull), /more than 100,000 games/);

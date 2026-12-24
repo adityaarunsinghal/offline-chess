@@ -1,14 +1,14 @@
 import { Chess } from 'chess.js';
-import { isSummary, playerMoveCount } from './model.js';
+import { isSummary, LEGACY_REVIEW_KINDS, playerMoveCount, REVIEW_KINDS } from './model.js';
 import { createQualityEngine, QUALITY_VERSION } from './quality-engine.js';
 
-const categories = ['best', 'good', 'miss', 'forced'];
+const allCategories = [...REVIEW_KINDS, 'good'];
 const uciMove = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
 const storageWarning = 'Could not save or load move analysis on this device. Retry analysis to continue.';
 const engineWarning = 'Some moves could not be analyzed. Retry analysis to continue.';
 
-function counts() {
-  return { best: 0, good: 0, miss: 0, forced: 0 };
+function counts(categories) {
+  return Object.fromEntries(categories.map(kind => [kind, 0]));
 }
 
 function playerOffset(game) { return game.playerColor === 'w' ? 0 : 1; }
@@ -21,25 +21,25 @@ function gameKey(game) {
 }
 
 function newEntry(game, key) {
-  const entry = { key, game, total: playerMoveCount(game), results: [], counts: counts(), loaded: false, failed: false };
+  const entry = { key, game, total: playerMoveCount(game), results: [], counts: counts(REVIEW_KINDS), loaded: false, failed: false };
   if (isSummary(game)) {
     // The record carries the counts made while the game still had its moves. They are final:
     // nothing is read from the cache for this game, so no move can be counted twice.
     entry.summary = true;
     entry.loaded = true;
-    for (const kind of categories) entry.counts[kind] = game.review[kind];
-    entry.earlier = game.review.method !== QUALITY_VERSION;
+    entry.counts = game.review;
+    entry.earlier = Object.hasOwn(game.review, 'good') || game.review.method !== QUALITY_VERSION;
   }
   return entry;
 }
 
-function tally(results) {
-  const total = counts();
+function tally(results, categories) {
+  const total = counts(categories);
   for (const move of results) total[move.category]++;
   return total;
 }
 
-function validResult(result) {
+function validResult(result, categories = REVIEW_KINDS) {
   return categories.includes(result?.category) && uciMove.test(result.bestMove)
     && typeof result.bestSan === 'string' && result.bestSan.length > 0
     && (result.lossCp === null || Number.isFinite(result.lossCp) && result.lossCp >= 0)
@@ -54,10 +54,10 @@ function saveLine(move, field, line, firstMove) {
 
 // The value is a contiguous prefix of the human's moves. An invalid suffix can
 // be recomputed without presenting it as evidence or throwing away a valid prefix.
-function validPrefix(value, total) {
+function validPrefix(value, total, categories = REVIEW_KINDS) {
   if (!Array.isArray(value)) return [];
   let length = 0;
-  while (length < value.length && length < total && validResult(value[length])) length++;
+  while (length < value.length && length < total && validResult(value[length], categories)) length++;
   return length === value.length ? value : value.slice(0, length);
 }
 
@@ -156,13 +156,14 @@ function readSaved(db, wanted, earlier) {
       let best = [];
       let method = QUALITY_VERSION;
       for (const { key, request } of candidates) {
-        const results = validPrefix(request.result, wanted[i].total);
+        const current = key === wanted[i].key;
+        const results = validPrefix(request.result, wanted[i].total, current ? REVIEW_KINDS : LEGACY_REVIEW_KINDS);
         if (results.length > best.length) {
           best = results;
-          method = key === wanted[i].key ? QUALITY_VERSION : JSON.parse(key)[0];
+          method = current ? QUALITY_VERSION : JSON.parse(key)[0];
         }
       }
-      return { method, ...tally(best) };
+      return { method, ...tally(best, method === QUALITY_VERSION ? REVIEW_KINDS : LEGACY_REVIEW_KINDS) };
     }));
   });
 }
@@ -481,7 +482,7 @@ export function createQualityStore(options = {}) {
     summary(record) {
       // `unavailable` counts moves that were never analyzed before their game lost its moves.
       // `earlier` counts analyzed moves a summary carries from a previous review method.
-      const stats = { ...counts(), total: 0, unavailable: 0, earlier: 0 };
+      const stats = { ...counts(allCategories), total: 0, unavailable: 0, earlier: 0 };
       let reading = false;
       let failed = false;
       let remaining = false;
@@ -489,9 +490,10 @@ export function createQualityStore(options = {}) {
       for (const entry of selected) {
         if (!entry) continue;
         let analyzed = 0;
-        for (const kind of categories) {
-          stats[kind] += entry.counts[kind];
-          analyzed += entry.counts[kind];
+        for (const kind of allCategories) {
+          const count = entry.counts[kind] ?? 0;
+          stats[kind] += count;
+          analyzed += count;
         }
         stats.total += entry.total;
         if (entry.summary) {
@@ -501,7 +503,7 @@ export function createQualityStore(options = {}) {
         failed ||= entry.failed;
         if (pending(entry)) { remaining = true; reading ||= !entry.loaded; }
       }
-      stats.decisions = stats.best + stats.good + stats.miss;
+      stats.decisions = stats.best + stats.great + stats.ok + stats.good + stats.miss;
       stats.analyzed = stats.decisions + stats.forced;
       stats.pending = stats.total - stats.analyzed - stats.unavailable;
       stats.warning = stats.pending && cacheFailed ? storageWarning : failed ? engineWarning : '';
@@ -520,7 +522,7 @@ export function createQualityStore(options = {}) {
     },
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     /**
-     * The saved review of each given game with moves, as `{ method, best, good, miss, forced }`.
+     * The saved review of each given game with moves, with the method and its category counts.
      * Read from the device, so it is right whether or not Stats has been open in this tab.
      */
     async reviewCounts(records) {

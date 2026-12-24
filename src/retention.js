@@ -1,7 +1,7 @@
 // Saved games: how many finished games keep their moves on this device. An older game
 // becomes a summary, which holds its result and review totals without its move list.
 // The limit is a device preference, kept apart from the game record and its backups.
-import { isSummary, playerMoveCount, REVIEW_KINDS, savedCounts } from './model.js';
+import { isSummary, playerMoveCount, reviewedMoveCount, savedCounts } from './model.js';
 import { readPreference, savePreference } from './play-settings.js';
 
 export const savedGamesLimit = {
@@ -168,8 +168,6 @@ export function createRetention({ dialog, dialogBody, getStore, quality, openDia
     else if (over > 1 && situation && (situation !== 'launch' || !dialog.open)) ask(situation);
   }
 
-  const totalReviewed = review => REVIEW_KINDS.reduce((sum, kind) => sum + review[kind], 0);
-
   function describe(situation, choice, full) {
     const phrase = limitPhrase(choice);
     const withMoves = count(full, 'game') + ' with moves.';
@@ -234,7 +232,7 @@ export function createRetention({ dialog, dialogBody, getStore, quality, openDia
     const candidates = gamesToSlim(keep, over);
     quality.reviewCounts(candidates).then(counts => {
       if (!asking() || question.count !== over) return;
-      const partial = counts.filter((review, index) => totalReviewed(review) < playerMoveCount(candidates[index])).length;
+      const partial = counts.filter((review, index) => reviewedMoveCount(review) < playerMoveCount(candidates[index])).length;
       unreviewed.hidden = !partial;
       unreviewed.textContent = partial ? count(partial, 'of them is', 'of them are')
         + ' not fully analyzed yet. To keep their review totals, close this and let Stats finish its analysis first.' : '';

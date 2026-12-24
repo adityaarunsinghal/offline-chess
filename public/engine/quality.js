@@ -14,6 +14,7 @@ const deeperMs = 350
 const linePlies = 6
 const nodeBudgetReached = Symbol('node budget reached')
 const mateScore = maxEval
+const okWinDrop = 3
 const missWinDrop = 10
 const reviewWinDrop = 6
 let rules
@@ -210,10 +211,11 @@ function classify(best, played, depth) {
   if (played.score === best.score) return { ...result, kind: 'best' }
   if (result.lossCp !== null) {
     const winDrop = winPercent(best.score) - winPercent(played.score)
-    return { ...result, kind: winDrop >= missWinDrop ? 'miss' : 'good' }
+    if (winDrop >= missWinDrop) return { ...result, kind: 'miss' }
+    return { ...result, kind: winDrop >= okWinDrop ? 'ok' : 'great' }
   }
   if (bestMate && playedMate && Math.sign(best.score) === Math.sign(played.score)) {
-    return { ...result, kind: 'good', reason: 'mate-distance' }
+    return { ...result, kind: 'great', reason: 'mate-distance' }
   }
   return { ...result, kind: 'miss', reason: best.score >= maxMateBuffer ? 'missed-mate' : 'allows-mate' }
 }
@@ -310,7 +312,7 @@ function evaluateChoice({ fen, history = [] }, playedUci, Chess) {
     }
 
     const result = gradeChoice(best, played, depth)
-    const nearMiss = result.kind === 'good' && winPercent(best.score) - winPercent(played.score) >= reviewWinDrop
+    const nearMiss = result.kind === 'ok' && winPercent(best.score) - winPercent(played.score) >= reviewWinDrop
     if (result.kind !== 'miss' && !nearMiss && depth === fullPlies) return result
 
     // Give uncertain or shallow grades one extra ply. Only a complete comparison

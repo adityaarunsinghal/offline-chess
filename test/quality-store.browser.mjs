@@ -35,7 +35,7 @@ async function session(t) {
           if (played === block) await new Promise((_resolve, reject) =>
             signal.addEventListener('abort', () => { aborted.push(played); reject(signal.reason); }, { once: true }));
           if (played === bad) return {};
-          const kind = ({ g1f3: 'best', f3g1: 'good', e2e4: 'miss', f1c4: 'forced' })[played] ?? 'good';
+          const kind = ({ g1f3: 'best', f3g1: 'great', e2e4: 'miss', f1c4: 'forced' })[played] ?? 'ok';
           if (kind === 'miss') return { kind, bestMove: 'd2d4', bestSan: 'd4', lossCp: 200,
             depth: 4, reason: 'score', playedLine: ['e2e4', 'e7e5'], bestLine: ['d2d4', 'd7d5'] };
           return { kind, bestMove: played, bestSan: played, lossCp: kind === 'forced' ? null : 0,
@@ -84,8 +84,8 @@ test('review priority, foreground cancellation, reload, exact input/side keys an
   assert.deepEqual(resumed.played, ['f3g1', 'e2e4', 'f1c4', 'a7a6', 'd7d5']);
   assert.equal(resumed.historyBeforeNf3Back, 2);
   assert.equal(resumed.historyAfterPawnMoves, 0);
-  assert.deepEqual(resumed.blackResults, [null, 'good', null, 'good', null]);
-  assert.deepEqual(resumed.summary, { best: 1, good: 3, miss: 1, forced: 1, decisions: 5,
+  assert.deepEqual(resumed.blackResults, [null, 'ok', null, 'ok', null]);
+  assert.deepEqual(resumed.summary, { best: 1, great: 1, ok: 2, good: 0, miss: 1, forced: 1, decisions: 5,
     analyzed: 6, total: 6, unavailable: 0, earlier: 0, pending: 0, status: 'complete', warning: '' });
 
   // Replacement with the same ID and color but a different line, then the same line as Black.
@@ -243,15 +243,15 @@ test('results saved by an earlier review method are reviewed again and removed',
     });
     store.setActive(true);
     await complete;
-    const { best, good, miss, forced } = store.summary();
+    const { best, great, ok, good, miss, forced } = store.summary();
     store.close();
     const versions = (await transaction('readonly', games => games.getAllKeys())).map(key => JSON.parse(key)[0]);
     db.close();
-    return { earlier, current: QUALITY_VERSION, reviewed: calls.map(call => call.played), counts: { best, good, miss, forced }, versions };
+    return { earlier, current: QUALITY_VERSION, reviewed: calls.map(call => call.played), counts: { best, great, ok, good, miss, forced }, versions };
   });
   assert.notEqual(receipt.current, receipt.earlier);
   assert.deepEqual(receipt.reviewed, ['g1f3', 'f3g1', 'e2e4', 'f1c4']);
-  assert.deepEqual(receipt.counts, { best: 1, good: 1, miss: 1, forced: 1 });
+  assert.deepEqual(receipt.counts, { best: 1, great: 1, ok: 0, good: 0, miss: 1, forced: 1 });
   assert.deepEqual(receipt.versions, [receipt.current]);
 });
 
@@ -288,7 +288,7 @@ test('a repeat that began with a pinned en-passant square reviews to the end, an
     return result;
   });
   assert.deepEqual({ ...outcome.pinned, last: null }, { status: 'complete', analyzed: 11, total: 11, warned: false, last: null });
-  assert.ok(['best', 'good', 'miss'].includes(outcome.pinned.last));
+  assert.ok(['best', 'great', 'ok', 'miss'].includes(outcome.pinned.last));
   assert.deepEqual(outcome.finished, { status: 'error', analyzed: 4, total: 5, warned: true, last: null });
 });
 

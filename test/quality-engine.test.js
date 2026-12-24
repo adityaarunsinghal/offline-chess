@@ -40,7 +40,7 @@ function review(worker, chess, san, history = []) {
   return result
 }
 
-test('a quiet top-scoring move earns Best and another playable opening move earns Good', () => {
+test('a quiet top-scoring move earns Best and a nearly equal opening move earns Great', () => {
   const worker = reviewWorker()
   const chess = new Chess()
   const top = review(worker, chess, 'e4')
@@ -48,7 +48,7 @@ test('a quiet top-scoring move earns Best and another playable opening move earn
   assert.equal(top.bestSan, 'e4')
   assert.equal(top.lossCp, 0)
   const playable = review(worker, chess, 'Nf3')
-  assert.equal(playable.kind, 'good')
+  assert.equal(playable.kind, 'great')
   assert.ok(playable.lossCp > 0 && playable.lossCp <= 100)
   assert.equal(playable.depth, vm.runInContext('fullPlies', worker))
   assert.equal(chess.history().length, 0)
@@ -85,7 +85,7 @@ test('capture, mate, stalemate and underpromotion change the actual review', () 
   assert.ok(capture.lossCp > 400 && capture.lossCp < 1000)
   // The same capture a rook down costs as much material but little winning chance: the game was lost already.
   const alreadyLost = review(worker, new Chess('6k1/8/3q4/3r4/8/8/3Q4/6K1 w - - 0 1'), 'Qxd5+')
-  assert.equal(alreadyLost.kind, 'good')
+  assert.equal(alreadyLost.kind, 'ok')
   assert.ok(alreadyLost.lossCp > 400 && alreadyLost.lossCp < 1000)
 
   const mate = new Chess('6k1/5ppp/8/8/8/8/8/4R1K1 w - - 99 51')
@@ -118,7 +118,7 @@ test('legal castling and en passant survive probing a castle through check', () 
   assert.ok(!chess.moves().includes('O-O'))
   for (const san of ['O-O-O', 'exd6']) {
     const choice = review(worker, chess, san)
-    assert.ok(['best', 'good', 'miss'].includes(choice.kind))
+    assert.ok(['best', 'great', 'ok', 'miss'].includes(choice.kind))
   }
   assert.equal(chess.fen().split(' ')[3], 'd6')
 })
@@ -141,22 +141,29 @@ test('forced replies, equal scores and the winning-chance margin use distinct ca
   // percent is written out again here so that a changed constant or threshold fails this test.
   const chance = score => 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * score * 100 / pawn)) - 1)
   const classify = (best, played) => worker.classify({ uci: 'a1a2', san: 'Ra2', score: best }, { score: played }, 3)
+  // The last score below 3 points would display as 3.00 if rounded first.
+  assert.ok(chance(0) - chance(-261) < 3 && chance(0) - chance(-262) >= 3)
+  assert.equal(classify(0, 0).kind, 'best')
+  assert.equal(classify(0, -261).kind, 'great')
+  assert.equal(classify(0, -262).kind, 'ok')
   // From a level position a Miss starts at ten points of winning chance, a little over 1.1 pawns.
   assert.ok(chance(0) - chance(-880) < 10 && chance(0) - chance(-881) >= 10)
-  assert.equal(classify(0, -pawn).kind, 'good')
+  assert.equal(classify(0, -pawn).kind, 'ok')
   assert.equal(classify(0, -pawn).lossCp, 100)
-  assert.equal(classify(0, -880).kind, 'good')
+  assert.equal(classify(0, -880).kind, 'ok')
   assert.equal(classify(0, -881).kind, 'miss')
   assert.equal(classify(0, -881).lossCp, 110.125)
   assert.equal(classify(0, -881).reason, 'score')
   // Three pawns decide a level game and change little in one already won or already lost.
   assert.equal(classify(0, -3 * pawn).kind, 'miss')
-  assert.equal(classify(10 * pawn, 7 * pawn).kind, 'good')
+  assert.equal(classify(10 * pawn, 7 * pawn).kind, 'ok')
   assert.equal(classify(10 * pawn, 7 * pawn).lossCp, 300)
-  assert.equal(classify(-7 * pawn, -10 * pawn).kind, 'good')
+  assert.equal(classify(-7 * pawn, -10 * pawn).kind, 'ok')
   // Throwing away a won game is a Miss however the material is counted.
   assert.equal(classify(10 * pawn, 0).kind, 'miss')
   assert.equal(worker.classify({ score: worker.maxEval - 1 }, { score: worker.maxEval - 3 }, 3).reason, 'mate-distance')
+  assert.equal(classify(worker.maxEval - 1, worker.maxEval - 3).kind, 'great')
+  assert.equal(classify(-worker.maxEval + 3, -worker.maxEval + 1).kind, 'great')
   assert.equal(worker.classify({ score: worker.maxEval - 1 }, { score: 10 * pawn }, 3).reason, 'missed-mate')
   assert.equal(worker.classify({ score: -10 * pawn }, { score: -worker.maxEval + 2 }, 3).reason, 'allows-mate')
 })
@@ -199,7 +206,7 @@ test('a repeat that began with an unusable en-passant square is not counted as a
   'Ka5 Nh3 Ka4 Ng1 Ka5 Nh3 Ka4 Ng1'.split(' ').forEach(play)
   assert.equal(history[0].split(' ')[3], 'e3')
   assert.equal(chess.isThreefoldRepetition(), false)
-  assert.ok(['best', 'good', 'miss'].includes(review(worker, chess, 'Ka5', history).kind))
+  assert.ok(['best', 'great', 'ok', 'miss'].includes(review(worker, chess, 'Ka5', history).kind))
   // The usual FEN drops the square, which would make the same position look finished.
   const plain = [history[0].replace(' e3 ', ' - '), ...history.slice(1)]
   assert.throws(() => worker.evaluateChoice({ fen: chess.fen(), history: plain }, 'a4a5', Chess), /finished/)
@@ -255,12 +262,12 @@ test('the deeper pass can find a Miss and withdraw a provisional Miss', () => {
   // After Nf3 Nf6 e3, ...b5 offers the pawn to the white bishop.
   const chess = new Chess('rnbqkb1r/pppppppp/5n2/8/8/4PN2/PPPP1PPP/RNBQKB1R b KQkq - 0 2')
   const missed = review(worker, chess, 'b5')
-  assert.deepEqual(grades, [[3, 'good'], [4, 'miss']])
+  assert.deepEqual(grades, [[3, 'ok'], [4, 'miss']])
   assert.deepEqual(Array.from(missed.playedLine.slice(0, 2)), ['b7b5', 'f1b5'])
   grades = []
   const blocked = new Chess('1nbqk2r/rpppnp1p/6p1/p1P1p3/8/P2P2P1/P3PP1P/R1BQKBNR w KQk - 1 7')
   const forgiven = review(worker, blocked, 'e3')
-  assert.deepEqual(grades, [[3, 'miss'], [4, 'good']])
+  assert.deepEqual(grades, [[3, 'miss'], [4, 'ok']])
   assert.equal(forgiven.playedLine, undefined)
 })
 
@@ -356,7 +363,7 @@ test('client reuses its worker and abort discards late messages before a fresh r
   t.after(() => engine.close())
   const position = { fen: new Chess().fen(), history: [] }
   const first = engine.evaluateChoice(position, 'e2e4')
-  const result = { kind: 'good', bestMove: 'b1c3', bestSan: 'Nc3', lossCp: 20.5, depth: 3, reason: 'score' }
+  const result = { kind: 'great', bestMove: 'b1c3', bestSan: 'Nc3', lossCp: 20.5, depth: 3, reason: 'score' }
   workers[0].onmessage({ data: { result } })
   assert.deepEqual(await first, result)
   const controller = new AbortController()

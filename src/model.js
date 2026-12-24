@@ -7,9 +7,9 @@ export const PLACEMENT_GAMES = 10;
 // The app shipped as Pocket Chess through 1.2.0. Backup, database, cache and preference
 // identifiers keep that name so earlier exported backups and browser installs stay readable.
 const BACKUP_FORMAT = 'pocket-chess';
-// Version 2 added summaries. Version 3 adds measured foreground time. Export uses the
-// earliest format that can hold the record, including previously saved games.
-const BACKUP_VERSION = 3;
+// Version 2 added summaries, version 3 added foreground time, and version 4 added
+// separate Great and OK counts. Export uses the earliest format that holds the record.
+const BACKUP_VERSION = 4;
 // Far above any real archive (an export is a few hundred bytes per game), and low enough
 // that a crafted file is refused before it can exhaust a phone's memory.
 export const MAX_BACKUP_BYTES = 50 * 1024 * 1024;
@@ -19,8 +19,8 @@ const gameFields = ['id', 'playerColor', 'level', 'moves', 'startedAt'];
 const finishedFields = [...gameFields, 'result', 'reason', 'endedAt'];
 const summaryFields = ['id', 'playerColor', 'level', 'startedAt', 'plies', 'opening', 'result', 'reason', 'endedAt', 'review'];
 /** The move-review categories a summary counts, in the order they are stored. */
-export const REVIEW_KINDS = ['best', 'good', 'miss', 'forced'];
-const reviewFields = ['method', ...REVIEW_KINDS];
+export const REVIEW_KINDS = ['best', 'great', 'ok', 'miss', 'forced'];
+export const LEGACY_REVIEW_KINDS = ['best', 'good', 'miss', 'forced'];
 // Captures and pawn moves restart the fifty-move count at most 126 times, and the game is
 // drawn 100 half-moves after the last of them. No game the app accepts can be longer.
 const MAX_GAME_PLIES = 12700;
@@ -103,9 +103,22 @@ export function openingMoves(game) {
   return moves.length === plies ? moves : null;
 }
 
-function reviewCountsFit(review, game) {
-  return REVIEW_KINDS.every(kind => Number.isInteger(review[kind]) && review[kind] >= 0)
-    && REVIEW_KINDS.reduce((sum, kind) => sum + review[kind], 0) <= playerMoveCount(game);
+function reviewKinds(review) {
+  return Object.hasOwn(review, 'good') ? LEGACY_REVIEW_KINDS : REVIEW_KINDS;
+}
+
+function validReview(review, version) {
+  if (!review || typeof review !== 'object') return false;
+  const kinds = reviewKinds(review);
+  return (version >= 4 || kinds === LEGACY_REVIEW_KINDS)
+    && hasFields(review, ['method', ...kinds])
+    && typeof review.method === 'string' && /^[A-Za-z0-9._-]{1,80}$/.test(review.method)
+    && kinds.every(kind => Number.isInteger(review[kind]) && review[kind] >= 0);
+}
+
+/** Includes forced moves and uses the categories recorded by that review. */
+export function reviewedMoveCount(review) {
+  return reviewKinds(review).reduce((sum, kind) => sum + review[kind], 0);
 }
 
 /**
@@ -114,13 +127,16 @@ function reviewCountsFit(review, game) {
  * player's moves in each review category, as rated by the review method named `method`.
  */
 export function summarizeGame(game, review) {
-  requireValue(game.result && !isSummary(game) && typeof review?.method === 'string' && reviewCountsFit(review, game),
+  // The retention queue attaches the source game so it can verify the exact move list.
+  const { game: sourceGame, ...counts } = review ?? {};
+  requireValue(game.result && !isSummary(game) && validReview(counts, BACKUP_VERSION)
+    && reviewedMoveCount(counts) <= playerMoveCount(game),
     'This game cannot be saved without its moves.');
   const { id, playerColor, level, startedAt, moves, result, reason, endedAt } = game;
   return {
     id, playerColor, level: { id: level.id, name: level.name, rating: level.rating }, startedAt,
     plies: moves.length, opening: moves.slice(0, openingPlies(game)), result, reason, endedAt,
-    review: Object.fromEntries(reviewFields.map(field => [field, review[field]])),
+    review: counts,
     ...(game.activeMs === undefined ? {} : { activeMs: game.activeMs }),
     ...(game.partialPlayTime ? { partialPlayTime: true } : {}),
   };
@@ -334,9 +350,8 @@ function checkBackupSummary(game, legalOpenings, version) {
   requireBackup(legalOpenings.get(line), SUMMARY + ' has an illegal first move.');
   requireBackup(summaryResultFits(game), SUMMARY + ' has a result that does not match how it ended.');
   const review = game.review;
-  requireBackup(hasFields(review, reviewFields) && typeof review.method === 'string' && /^[A-Za-z0-9._-]{1,80}$/.test(review.method)
-    && REVIEW_KINDS.every(kind => Number.isInteger(review[kind]) && review[kind] >= 0), SUMMARY + ' has an invalid move review.');
-  requireBackup(reviewCountsFit(review, game), SUMMARY + ' has more reviewed moves than you played.');
+  requireBackup(validReview(review, version), SUMMARY + ' has an invalid move review.');
+  requireBackup(reviewedMoveCount(review) <= playerMoveCount(game), SUMMARY + ' has more reviewed moves than you played.');
 }
 
 function readBackup(text) {
@@ -354,7 +369,7 @@ function readBackup(text) {
     requireBackup(!(Number.isInteger(data.version) && data.version > BACKUP_VERSION),
       'This backup uses a newer format than this version of Offline Chess can read.',
       'Update the app, then import it again.');
-    requireBackup([1, 2, 3].includes(data.version) && hasFields(data, ['format', 'version', 'active', 'games'])
+    requireBackup(Number.isInteger(data.version) && data.version >= 1 && hasFields(data, ['format', 'version', 'active', 'games'])
       && Array.isArray(data.games), 'This backup has missing or unexpected details.');
     requireBackup(data.games.length <= MAX_BACKUP_GAMES, 'The backup holds more than 100,000 games.', '');
     return data;
@@ -753,14 +768,15 @@ export async function openGameStore(options = {}) {
       // time this tab has observed, and those samples stay available for a later save.
       const { active, games } = includePlayTime(state, clock.sample());
       const timed = active?.activeMs !== undefined || games.some(game => game.activeMs !== undefined);
-      const version = timed ? BACKUP_VERSION : games.some(isSummary) ? 2 : 1;
+      const split = games.some(game => isSummary(game) && Object.hasOwn(game.review, 'great'));
+      const version = split ? 4 : timed ? 3 : games.some(isSummary) ? 2 : 1;
       return JSON.stringify({ format: BACKUP_FORMAT, version, active, games }, null, 2);
     },
     /**
      * Turns the oldest games that still have their moves into summaries, in one transaction,
      * so that moves stay for the newest `keep` games. At most `atMost` games change. With
      * `single`, nothing changes unless exactly one game is over the limit. `reviews` maps a
-     * game's ID to `{ game, method, best, good, miss, forced }` as read for that game. A game
+     * game's ID to its source game, review method and that method's category counts. A game
      * that is missing there, or whose moves differ, is left as it is along with every newer game.
      * Resolves to the games that lost their moves. The position and its revision do not change.
      */
