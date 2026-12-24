@@ -287,15 +287,25 @@ test('resumes a known level at its recorded rating and keeps a prepared import i
 test('preserves an underpromotion and records an actual stalemate as a draw', async t => {
   const store = await session(t);
   await play(store, 'w', club, ['a2a4', 'h7h5', 'a4a5', 'h5h4', 'a5a6', 'h4h3', 'a6b7', 'h3g2', 'b7a8n']);
+  const promoted = store.state.active;
   assert.equal(replayGame(store.state.active).get('a8').type, 'n');
   assert.match(gamePgn(store.state.active), /bxa8=N/);
-  await store.discardGame(store.state.active.id, 9);
+  const copy = await session(t);
+  await copy.replaceBackup(store.exportBackup());
+  assert.deepEqual(copy.state.active, promoted);
+  await store.resign(promoted.id, 9);
   const chess = new Chess();
   const stalemate = 'e3 a5 Qh5 Ra6 Qxa5 h5 Qxc7 Rah6 h4 f6 Qxd7+ Kf7 Qxb7 Qd3 Qxb8 Qh7 Qxc8 Kg6 Qe6'.split(' ');
   await play(store, 'b', club, stalemate.map(san => chess.move(san).lan));
-  assert.equal(store.state.games[0].reason, 'stalemate');
-  assert.equal(store.state.games[0].result, 'draw');
-  assert.equal(validateBackup(store.exportBackup()).games[0].moves.length, 19);
+  assert.equal(store.state.games[1].reason, 'stalemate');
+  assert.equal(store.state.games[1].result, 'draw');
+  assert.equal(store.state.games[1].moves.length, 19);
+  await play(store, 'b', beginner, ['e2e4', 'c7c5']);
+  await copy.replaceBackup(store.exportBackup());
+  assert.deepEqual(copy.state.games, store.state.games);
+  assert.deepEqual(copy.state.games[0].moves, promoted.moves);
+  assert.deepEqual(copy.state.active, store.state.active);
+  assert.equal(copy.exportBackup(), store.exportBackup());
 });
 
 test('Undo returns White or Black to their previous decision and keeps the opening bot move', async t => {

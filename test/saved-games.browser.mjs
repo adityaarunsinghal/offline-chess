@@ -1,6 +1,6 @@
 // Run with node --test test/saved-games.browser.mjs after npm run build and npx playwright install chromium.
 // The Saved games setting in the production app: the Settings block, the question asked
-// before more than one game loses its moves, Game history, and backups.
+// before removing moves from the existing archive, Game history, and backups.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
@@ -102,13 +102,13 @@ test('a new install is never asked anything, and Settings shows the limit, the s
   await openSettings(page);
   const block = page.getByRole('region', { name: 'Saved games' });
   const select = page.getByLabel('Keep moves for', { exact: true });
-  assert.equal(await select.inputValue(), '50');
+  assert.equal(await select.inputValue(), 'all');
   assert.deepEqual(await select.locator('option').allTextContents(), ['Newest 25 games', 'Newest 50 games', 'Newest 100 games',
     'Newest 250 games', 'Newest 500 games', 'Newest 1,000 games', 'All games']);
   assert.equal(await sizeLine(page).textContent(), 'No finished games saved yet.');
   assert.equal(await block.locator('#saved-games-explanation').textContent(),
-    'Once you reach the limit, finishing another game removes the oldest saved move list. Its result, rating and review totals stay. '
-      + 'To keep the moves for replay or PGN export, back them up first.');
+    'Choose All games to keep every move for replay, export and future analysis. With a numbered limit, finishing a game at that limit '
+      + 'removes the oldest saved move list. Its result, rating and review totals stay.');
   assert.equal(await select.getAttribute('aria-describedby'), 'saved-games-size saved-games-explanation');
   assert.equal(await block.locator('.saved-games-pending').isVisible(), false);
 
@@ -162,7 +162,7 @@ test('a new install is never asked anything, and Settings shows the limit, the s
 test('the limit is chosen with the keyboard, survives a reload, and updates the readout as the record changes', async t => {
   const { url, context } = await app(t, { width: 900, height: 700 }, false);
   const page = await context.newPage();
-  await openWithLimit(page, url, null);
+  await openWithLimit(page, url, '50');
   const games = makeArchive(30, { maxPlies: 24 });
   await importBackup(page, backupText(games));
   await dialogClosed(page);
@@ -195,7 +195,7 @@ test('the limit is chosen with the keyboard, survives a reload, and updates the 
   await page.waitForFunction(() => document.querySelector('.saved-games-size').textContent.startsWith('34 games with moves'));
   assert.equal(await page.evaluate(() => window.questionsShown), 0);
 
-  // Exactly one game over the chosen limit: it becomes a summary with no question.
+  // Lowering the limit waits for a decision even when just one move list would be removed.
   await other.close();
   await select.selectOption('25');
   await question(page).waitFor();
@@ -207,12 +207,17 @@ test('the limit is chosen with the keyboard, survives a reload, and updates the 
   await dialogClosed(page);
   await openSettings(page);
   await select.selectOption('25');
+  await question(page).waitFor();
+  assert.equal(await page.locator('#retention-lead').textContent(), '1 older game will lose its moves.');
+  assert.equal(await limit(page), 'all');
+  assert.equal(withMoves(await stored(page)), 26);
+  await question(page).getByRole('button', { name: 'Remove moves from 1 game' }).click();
   const slimmed = await storedWhen(page, list => withMoves(list) === 25, 'one game over the limit was not slimmed');
   assert.equal(slimmed.length, 26);
   assert.equal(slimmed[0].moves, undefined);
   assert.equal(await limit(page), '25');
   await page.waitForFunction(() => document.querySelector('.saved-games-size').textContent.startsWith('25 games with moves, 1 summary · '));
-  assert.equal(await page.evaluate(() => window.questionsShown), 1);
+  assert.equal(await page.evaluate(() => window.questionsShown), 2);
 });
 
 // On the smallest phone, upright or on its side, every choice in the question is a full touch
@@ -243,14 +248,20 @@ test('after an update, a record over the limit waits for an answer through reloa
   await dialogClosed(page);
   await openWithLimit(page, url, null, '#board');
 
-  // The question appears on launch and names the number of games.
+  // With no earlier choice, upgrading retains every list, including a record larger than 50.
+  assert.equal(await page.locator('dialog[open]').count(), 0);
+  assert.equal(await limit(page), null);
+  assert.deepEqual(await stored(page), games);
+
+  // An explicitly saved numeric limit survives upgrade and prompts on launch.
+  await openWithLimit(page, url, '50', '#board');
   await question(page).waitFor();
   assert.equal(await page.locator('#dialog-title').textContent(), 'Saved games limit');
   assert.equal(await page.locator('#retention-lead').textContent(), '3 older games will lose their moves.');
   assert.equal(await page.locator('dialog').getAttribute('aria-describedby'), 'retention-lead');
   await question(page).locator('.dialog-copy').nth(2).waitFor();
   assert.deepEqual(await question(page).locator('.dialog-copy:visible').allTextContents(), [
-    'Offline Chess now keeps moves for the newest 50 games. This device has 53 games with moves.',
+    'Settings keeps moves for the newest 50 games. This device has 53 games with moves.',
     'Your rating, record and Trends stay the same. These games can no longer be replayed or exported as PGN, and this cannot be undone on this device.',
     '3 of them are not fully analyzed yet. To keep their review totals, close this and let Stats finish its analysis first.',
   ]);
@@ -284,7 +295,7 @@ test('after an update, a record over the limit waits for an answer through reloa
     assert.equal(await question(page).isVisible(), true);
   }
   const handed = await page.evaluate(() => window.handed);
-  assert.match(handed.filename, /^offline-chess-\d{4}-\d{2}-\d{2}\.json$/);
+  assert.match(handed.filename, /^history-until-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z\.json$/);
   assert.deepEqual(JSON.parse(handed.text).games, games);
   assert.equal(withMoves(await stored(page)), 53);
 
@@ -324,27 +335,32 @@ test('after an update, a record over the limit waits for an answer through reloa
     assert.deepEqual(now.map(game => Array.isArray(game.moves)), games.map((_game, index) => index >= 3));
     assert.deepEqual(now.slice(3), games.slice(3));
   }
-  // The setting was never chosen, and stays that way: 50 is the default.
-  assert.equal(await limit(page), null);
+  assert.equal(await limit(page), '50');
   await page.reload();
   await page.locator('#board [data-square="e2"]').waitFor();
   assert.equal(await page.locator('dialog[open]').count(), 0);
 });
 
-test('an imported backup over the limit is kept whole when the player sets the limit to All games', async t => {
+test('an import one game over the limit keeps every move across two tabs and reload', async t => {
   const { url, context } = await app(t);
   const page = await context.newPage();
   await openWithLimit(page, url, '25');
-  const games = makeArchive(40, { maxPlies: 30 });
+  const other = await context.newPage();
+  await other.goto(url + '#board');
+  await other.locator('#loading').waitFor({ state: 'hidden' });
+  const games = makeArchive(26, { maxPlies: 30 });
   await importBackup(page, backupText(games));
   await question(page).waitFor();
-  assert.equal(await page.locator('#retention-lead').textContent(), '15 older games will lose their moves.');
+  assert.equal(await page.locator('#retention-lead').textContent(), '1 older game will lose its moves.');
   assert.equal(await question(page).locator('.dialog-copy').first().textContent(),
-    'Settings keeps moves for the newest 25 games. The imported backup has 40 games with moves.');
+    'Settings keeps moves for the newest 25 games. The imported backup has 26 games with moves.');
   // The games were imported a moment ago, so none is analyzed and the question is at its longest.
   await question(page).locator('.dialog-copy:visible').nth(2).waitFor();
   await choicesOnScreen(page);
   assert.deepEqual(await stored(page), games);
+  await openSettings(other);
+  await measured(other);
+  assert.equal(await other.locator('.saved-games-pending p').textContent(), '1 game beyond this limit still has its moves.');
   await page.reload();
   await question(page).waitFor();
   assert.deepEqual(await stored(page), games);

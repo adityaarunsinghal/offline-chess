@@ -596,7 +596,7 @@ export async function openGameStore(options = {}) {
     warning = 'Device storage is unavailable. Games last for this tab session. Export a backup before closing it.';
   }
 
-  function publish(updated, force = false) {
+  function publish(updated, force = false, finished) {
     // Removing a game's moves advances the archive revision alone.
     if (updated.revision < state.revision
       || (updated.revision === state.revision && updated.archiveRevision < state.archiveRevision)
@@ -607,7 +607,7 @@ export async function openGameStore(options = {}) {
     if (clockActive) clock.watch(state.active?.id, state.clockGeneration ?? 0);
     if (changed) {
       for (const listener of listeners) {
-        try { listener(state); } catch (error) { console.error(error); }
+        try { listener(state, finished); } catch (error) { console.error(error); }
       }
     }
     return state;
@@ -651,15 +651,23 @@ export async function openGameStore(options = {}) {
 
   async function change(modify, samples = clock.sample()) {
     requireValue(!closed, 'Reload this tab to reopen saved games.');
+    // Subscribers can distinguish a game finished here from a backup or another tab's
+    // archive refresh. The event is delivered only after the change commits.
+    let finished;
+    const edit = modify && (current => {
+      const operation = modify(current);
+      finished = operation?.finished;
+      return operation;
+    });
     if (!db) {
       const current = includePlayTime(state, samples);
-      const updated = applyChange(current, modify?.(current));
+      const updated = applyChange(current, edit?.(current));
       clock.saved(samples);
-      return publish(updated);
+      return publish(updated, false, finished);
     }
     let updated;
     try {
-      updated = await transact(db, state, modify, samples);
+      updated = await transact(db, state, edit, samples);
     } catch (error) {
       await refresh().catch(() => {});
       const message = friendlyStorageError(error);
@@ -673,7 +681,7 @@ export async function openGameStore(options = {}) {
     clock.saved(samples);
     const hadWarning = Boolean(warning);
     warning = '';
-    publish(updated, hadWarning);
+    publish(updated, hadWarning, finished);
     if (closed || !modify) return state;
     if (channel) channel.postMessage(updated.revision);
     else {
@@ -780,12 +788,14 @@ export async function openGameStore(options = {}) {
      * that is missing there, or whose moves differ, is left as it is along with every newer game.
      * Resolves to the games that lost their moves. The position and its revision do not change.
      */
-    async slimGames({ keep, atMost = 1, single = false, reviews }) {
+    async slimGames({ keep, atMost = 1, single = false, reviews, archiveRevision = state.archiveRevision }) {
       requireValue(Number.isSafeInteger(keep) && keep >= 1 && Number.isSafeInteger(atMost) && atMost >= 1,
         'Keep the moves of at least one game.');
       let slimmed = [];
       await change(current => {
         slimmed = [];
+        // An import can replace the archive while the review cache is being read.
+        if (current.archiveRevision !== archiveRevision) return null;
         const full = [];
         current.games.forEach((game, index) => { if (!isSummary(game)) full.push(index); });
         const excess = full.length - keep;

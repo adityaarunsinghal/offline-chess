@@ -7,7 +7,7 @@ import { readPreference, savePreference } from './play-settings.js';
 export const savedGamesLimit = {
   key: 'saved-games-limit',
   label: 'Keep moves for',
-  defaultValue: '50',
+  defaultValue: 'all',
   options: [
     ['25', 'Newest 25 games'], ['50', 'Newest 50 games'], ['100', 'Newest 100 games'], ['250', 'Newest 250 games'],
     ['500', 'Newest 500 games'], ['1000', 'Newest 1,000 games'], ['all', 'All games'],
@@ -94,10 +94,8 @@ function button(className, label, onClick) {
 }
 
 /**
- * Applies the limit and owns the Settings block and the question asked before more than
- * one game loses its moves. One game over the limit is handled without asking: the normal
- * case, where a game finishes and the oldest game with moves becomes a summary. Anything
- * larger waits for the player's answer, however it arose.
+ * Applies the player's chosen limit when a game finishes. An existing or imported
+ * archive over that limit waits for the player to decide which move lists to keep.
  *
  * `openDialog`, `openSettings`, `exportBackup(report)` and `showNotice` are the page's own.
  * `quality` is the move review store, whose saved counts go into each summary.
@@ -123,49 +121,41 @@ export function createRetention({ dialog, dialogBody, getStore, quality, openDia
     return run;
   }
 
-  function limitWasChosen() {
-    try { return localStorage.getItem(STORAGE_KEY) !== null; } catch { return false; }
-  }
-
   // The oldest games with moves that are over the limit, oldest first.
   function gamesToSlim(keep, atMost) {
     const full = games().filter(game => !isSummary(game));
     return full.slice(0, Math.max(0, Math.min(full.length - keep, atMost)));
   }
 
-  async function slim({ keep, atMost, single = false }) {
+  async function slim({ keep, atMost, single = false, archiveRevision }) {
+    if (getStore().state.archiveRevision !== archiveRevision) return [];
     const candidates = gamesToSlim(keep, atMost);
     if (!candidates.length) return [];
     // Read from the device, not from this tab's view, so a review made in another tab counts.
     const counts = await quality.reviewCounts(candidates);
     const reviews = new Map(candidates.map((game, index) => [game.id, { game, ...counts[index] }]));
-    const slimmed = await getStore().slimGames({ keep, atMost, single, reviews });
+    if (single && readLimit() !== keep) return [];
+    const slimmed = await getStore().slimGames({ keep, atMost, single, reviews, archiveRevision });
     // Each summary now carries its counts, so the per-move results can go. If this is
     // interrupted, the review store removes them the next time it opens.
     if (slimmed.length) quality.forget(slimmed).catch(() => {});
     return slimmed;
   }
 
-  function slimOne() {
-    return inTurn(async () => {
-      const keep = readLimit();
-      if (gamesOverLimit(games(), keep) !== 1) return;
-      // A failure leaves the game as it is. The next finished game or launch tries again.
-      await slim({ keep, atMost: 1, single: true }).catch(() => {});
-    });
-  }
-
   /**
    * Looks at the record against the limit. `situation` says why the player would be asked:
-   * 'launch', 'import', 'setting' or 'pending'. Without one, only the single automatic step runs.
+   * 'launch' and 'import' offer a choice. Only a newly finished game triggers automatic retention.
    */
   function check(situation) {
     if (!getStore()) return;
     refreshBlock();
     if (asking()) return void refreshQuestion();
-    const over = gamesOverLimit(games(), readLimit());
-    if (over === 1) void slimOne();
-    else if (over > 1 && situation && (situation !== 'launch' || !dialog.open)) ask(situation);
+    const keep = readLimit();
+    const over = gamesOverLimit(games(), keep);
+    if (situation === 'finished' && over === 1) {
+      const archiveRevision = getStore().state.archiveRevision;
+      void inTurn(() => slim({ keep, atMost: 1, single: true, archiveRevision })).catch(() => {});
+    } else if (over && (situation === 'import' || situation === 'launch' && !dialog.open)) ask(situation);
   }
 
   function describe(situation, choice, full) {
@@ -173,9 +163,7 @@ export function createRetention({ dialog, dialogBody, getStore, quality, openDia
     const withMoves = count(full, 'game') + ' with moves.';
     if (situation === 'setting') return 'You chose to keep moves for ' + phrase + '. This device has ' + withMoves;
     if (situation === 'import') return 'Settings keeps moves for ' + phrase + '. The imported backup has ' + withMoves;
-    // After an update, the limit is new to a player who has never opened this setting.
-    const keeper = situation === 'launch' && !limitWasChosen() ? 'Offline Chess now keeps' : 'Settings keeps';
-    return keeper + ' moves for ' + phrase + '. This device has ' + withMoves;
+    return 'Settings keeps moves for ' + phrase + '. This device has ' + withMoves;
   }
 
   // `fromSettings` returns the player to Settings once they have answered.
@@ -183,8 +171,7 @@ export function createRetention({ dialog, dialogBody, getStore, quality, openDia
     const lead = element('p', 'retention-lead');
     lead.id = 'retention-lead';
     const context = element('p', 'dialog-copy');
-    const effect = element('p', 'dialog-copy', 'Your rating, record and Trends stay the same. '
-      + 'These games can no longer be replayed or exported as PGN, and this cannot be undone on this device.');
+    const effect = element('p', 'dialog-copy');
     const unreviewed = element('p', 'dialog-copy');
     unreviewed.hidden = true;
     const status = element('p', 'retention-status');
@@ -201,7 +188,7 @@ export function createRetention({ dialog, dialogBody, getStore, quality, openDia
       : 'Close this to decide later. Nothing changes until you choose.');
     const root = element('div', 'retention-question');
     root.append(lead, context, effect, unreviewed, actions, status, later);
-    question = { situation, choice, fromSettings, lead, context, unreviewed, status, controls, count: 0, busy: false };
+    question = { situation, choice, fromSettings, lead, context, effect, unreviewed, status, controls, count: 0, busy: false };
     openDialog('Saved games limit', 'retention');
     dialogBody.replaceChildren(root);
     dialog.setAttribute('aria-describedby', lead.id);
@@ -213,20 +200,21 @@ export function createRetention({ dialog, dialogBody, getStore, quality, openDia
   // The record or the setting can change while the question is open, in this tab or another.
   function refreshQuestion() {
     if (!asking() || question.busy) return;
-    const { situation, choice, lead, context, unreviewed, controls } = question;
+    const { situation, choice, lead, context, effect, unreviewed, controls } = question;
     if (situation !== 'setting' && readPreference(savedGamesLimit) !== choice) question.choice = readPreference(savedGamesLimit);
     const keep = limitValue(question.choice);
     const over = gamesOverLimit(games(), keep);
-    if (over <= 1) {
-      // Nothing is left to ask, so a chosen setting can take effect as it would have without
-      // a question. One remaining game is handled like any other finished game.
+    if (!over) {
       if (situation === 'setting') save(question.choice);
       finish('');
       check();
       return;
     }
     question.count = over;
-    lead.textContent = count(over, 'older game') + ' will lose their moves.';
+    question.archiveRevision = getStore().state.archiveRevision;
+    lead.textContent = count(over, 'older game') + (over === 1 ? ' will lose its moves.' : ' will lose their moves.');
+    effect.textContent = 'Your rating, record and Trends stay the same. ' + (over === 1 ? 'This game' : 'These games')
+      + ' can no longer be replayed or exported as PGN, and this cannot be undone on this device.';
     context.textContent = describe(situation, question.choice, savedCounts(games()).full);
     controls[2].textContent = 'Remove moves from ' + count(over, 'game');
     const candidates = gamesToSlim(keep, over);
@@ -270,7 +258,7 @@ export function createRetention({ dialog, dialogBody, getStore, quality, openDia
   }
 
   async function apply() {
-    const { choice, count: confirmed, status } = question;
+    const { choice, count: confirmed, archiveRevision, status } = question;
     const keep = limitValue(choice);
     setBusy(true);
     status.textContent = 'Removing moves from ' + count(confirmed, 'game') + '…';
@@ -278,13 +266,13 @@ export function createRetention({ dialog, dialogBody, getStore, quality, openDia
     let failure = false;
     try {
       // Never more games than the number this question showed.
-      slimmed = await inTurn(() => slim({ keep, atMost: confirmed }));
+      slimmed = await inTurn(() => slim({ keep, atMost: confirmed, archiveRevision }));
     } catch {
       failure = true;
     }
     if (!question) return;
     const removed = slimmed.length ? count(slimmed.length, 'game is', 'games are') + ' now saved without moves.' : '';
-    if (gamesOverLimit(games(), keep) > 1 && asking()) {
+    if (gamesOverLimit(games(), keep) > 0 && asking()) {
       // Games were finished or imported in another tab meanwhile, or nothing could be removed.
       // Ask again with the number as it is now.
       setBusy(false);
@@ -317,8 +305,9 @@ export function createRetention({ dialog, dialogBody, getStore, quality, openDia
     if (block.select.value !== choice) block.select.value = choice;
     block.size.textContent = savedGamesLine(games(), reviewBytes);
     const over = gamesOverLimit(games(), limitValue(choice));
-    block.pending.hidden = over <= 1;
-    block.pendingText.textContent = over > 1 ? count(over, 'game') + ' beyond this limit still have their moves.' : '';
+    block.pending.hidden = !over;
+    block.pendingText.textContent = over ? count(over, 'game') + ' beyond this limit still '
+      + (over === 1 ? 'has its moves.' : 'have their moves.') : '';
     block.storage.hidden = !sessionOnly;
     if (measure) measureReviews();
   }
@@ -341,8 +330,8 @@ export function createRetention({ dialog, dialogBody, getStore, quality, openDia
     const size = element('p', 'field-note saved-games-size');
     size.id = 'saved-games-size';
     const explanation = element('p', 'field-note',
-      'Once you reach the limit, finishing another game removes the oldest saved move list. Its result, rating and review totals stay. '
-      + 'To keep the moves for replay or PGN export, back them up first.');
+      'Choose All games to keep every move for replay, export and future analysis. With a numbered limit, finishing a game at that limit '
+      + 'removes the oldest saved move list. Its result, rating and review totals stay.');
     explanation.id = 'saved-games-explanation';
     select.setAttribute('aria-describedby', size.id + ' ' + explanation.id);
     const pending = element('div', 'saved-games-pending');
@@ -355,8 +344,7 @@ export function createRetention({ dialog, dialogBody, getStore, quality, openDia
     select.addEventListener('change', () => {
       result.textContent = '';
       const choice = select.value;
-      // More than one game would lose its moves: nothing is saved until the player says so.
-      if (gamesOverLimit(games(), limitValue(choice)) > 1) return void ask('setting', choice, true);
+      if (gamesOverLimit(games(), limitValue(choice)) > 0) return void ask('setting', choice, true);
       save(choice);
       check();
     });
@@ -374,10 +362,10 @@ export function createRetention({ dialog, dialogBody, getStore, quality, openDia
   function start() {
     const store = getStore();
     seenArchive = store.state.archiveRevision;
-    store.subscribe(state => {
+    store.subscribe((state, finished) => {
       if (state.archiveRevision === seenArchive) return;
       seenArchive = state.archiveRevision;
-      check();
+      check(finished ? 'finished' : undefined);
     });
     // Another tab changed the setting.
     window.addEventListener('storage', event => {

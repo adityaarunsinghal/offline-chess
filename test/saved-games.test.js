@@ -158,6 +158,17 @@ test('one game at a time and all at once give the same record', async t => {
   assert.equal(stepwise.exportBackup(), together.exportBackup());
 });
 
+test('a compaction queued before an import cannot remove moves from the replacement archive', async t => {
+  const games = makeArchive(26);
+  const store = await memoryStore(t, games);
+  const archiveRevision = store.state.archiveRevision;
+  const reviews = makeReviews(store.state.games);
+  // The imported backup even has the same IDs, sides and lines as before.
+  await store.replaceBackup(backupText(games));
+  assert.deepEqual(await store.slimGames({ keep: 25, single: true, archiveRevision, reviews }), []);
+  assert.deepEqual(store.state.games, games);
+});
+
 test('rating, record, streaks, Activity, every Trends statistic with every filter, and Move quality are identical after slimming', async t => {
   const games = Object.freeze(makeArchive(400));
   const reviews = makeReviews(games);
@@ -347,11 +358,11 @@ test('the size and count caps still apply to a version 2 backup, and 100,000 sum
   await assert.rejects(prepareBackup(' '.repeat(50 * 1024 * 1024 + 1)), /larger than 50 MB/);
 });
 
-test('the limit defaults to the newest 50 games, and the Settings readout counts games, summaries and their size', async t => {
-  assert.equal(savedGamesLimit.defaultValue, '50');
+test('the limit defaults to all games, and the Settings readout counts games, summaries and their size', async t => {
+  assert.equal(savedGamesLimit.defaultValue, 'all');
   assert.deepEqual(savedGamesLimit.options.map(([value]) => limitValue(value)), [25, 50, 100, 250, 500, 1000, Infinity]);
   // Node has no stored preference, as on a new install.
-  assert.equal(readLimit(), 50);
+  assert.equal(readLimit(), Infinity);
 
   const games = makeArchive(60);
   const reviews = makeReviews(games);
