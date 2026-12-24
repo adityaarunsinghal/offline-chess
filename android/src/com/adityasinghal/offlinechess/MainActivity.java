@@ -2,6 +2,7 @@ package com.adityasinghal.offlinechess;
 
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.res.AssetManager;
@@ -67,6 +68,7 @@ public final class MainActivity extends Activity {
     private static final String START = "https://" + HOST + "/index.html";
     private static final int IMPORT = 31;
     private static final int EXPORT = 32;
+    private static final int SHARE_HISTORY = 33;
     // The page's own colours in its light and its dark theme: the header band, which sits under
     // the status bar, and the page background. Keep them in step with the page's style sheet.
     private static final int LIGHT_HEADER_COLOR = 0xFF152438;
@@ -98,6 +100,8 @@ public final class MainActivity extends Activity {
     private ValueCallback<Uri[]> fileInput;
     private File pendingExport;
     private boolean exportInProgress;
+    private boolean preparingShare;
+    private boolean shareChooserOpen;
     private final ExecutorService files = Executors.newSingleThreadExecutor();
 
     @Override
@@ -105,6 +109,8 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         pendingExport = new File(getCacheDir(), "pending-export");
         exportInProgress = state != null && state.getBoolean("exportInProgress");
+        shareChooserOpen = state != null && state.getBoolean("shareChooserOpen");
+        files.execute(() -> HistoryProvider.clearExpired(getApplicationContext()));
         board = new WebView(this);
         FrameLayout frame = new FrameLayout(this);
         frame.setBackground(backdrop);
@@ -378,8 +384,8 @@ public final class MainActivity extends Activity {
         @JavascriptInterface
         public void saveFile(String filename, String mimeType, String text) {
             runOnUiThread(() -> {
-                if (filename == null || text == null || exportInProgress || !isBundled(Uri.parse(board.getUrl()))) {
-                    exportResult("error");
+                if (filename == null || text == null || !readyForExport()) {
+                    fileResult("pocketchess-export", "error");
                     return;
                 }
                 exportInProgress = true;
@@ -407,30 +413,83 @@ public final class MainActivity extends Activity {
                 });
             });
         }
+
+        @JavascriptInterface
+        public void shareHistory(String filename, String text) {
+            runOnUiThread(() -> {
+                if (!readyForExport()) {
+                    fileResult("pocketchess-share", "error");
+                    return;
+                }
+                preparingShare = true;
+                files.execute(() -> {
+                    try {
+                        Uri uri = HistoryProvider.createSnapshot(getApplicationContext(), filename, text);
+                        runOnUiThread(() -> openShareChooser(uri));
+                    } catch (IOException | RuntimeException error) {
+                        runOnUiThread(() -> {
+                            preparingShare = false;
+                            fileResult("pocketchess-share", "error");
+                        });
+                    }
+                });
+            });
+        }
     }
 
-    private void exportResult(String status) {
+    private boolean readyForExport() {
+        return foreground && !isFinishing() && !isDestroyed() && !exportInProgress && !preparingShare
+            && !shareChooserOpen && board.getUrl() != null && isBundled(Uri.parse(board.getUrl()));
+    }
+
+    private void openShareChooser(Uri uri) {
+        preparingShare = false;
+        if (readyForExport()) {
+            Intent send = new Intent(Intent.ACTION_SEND).setType(HistoryProvider.JSON);
+            send.putExtra(Intent.EXTRA_STREAM, uri);
+            send.setClipData(ClipData.newRawUri(uri.getLastPathSegment(), uri));
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            try {
+                startActivityForResult(Intent.createChooser(send, "Share game history"), SHARE_HISTORY);
+                shareChooserOpen = true;
+                fileResult("pocketchess-share", "opened");
+                return;
+            } catch (ActivityNotFoundException | SecurityException unavailable) {
+                // No receiver has been given this snapshot.
+            }
+        }
+        HistoryProvider.discard(getApplicationContext(), uri);
+        fileResult("pocketchess-share", "error");
+    }
+
+    private void fileResult(String event, String status) {
         if (board == null || isDestroyed()) return;
-        // All status values are fixed native string literals.
-        board.evaluateJavascript("window.dispatchEvent(new CustomEvent('pocketchess-export',"
+        // Both event and status are fixed native string literals.
+        board.evaluateJavascript("window.dispatchEvent(new CustomEvent('" + event + "',"
             + "{detail:{status:'" + status + "'}}))", null);
     }
 
     private void finishExport(String status) {
         pendingExport.delete();
         exportInProgress = false;
-        exportResult(status);
+        fileResult("pocketchess-export", status);
     }
 
     @Override
     protected void onSaveInstanceState(Bundle state) {
         state.putBoolean("exportInProgress", exportInProgress);
+        state.putBoolean("shareChooserOpen", shareChooserOpen);
         super.onSaveInstanceState(state);
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent result) {
         super.onActivityResult(requestCode, resultCode, result);
+        if (requestCode == SHARE_HISTORY) {
+            shareChooserOpen = false;
+            // Receivers can still be copying the snapshot. Android owns the temporary URI grant.
+            return;
+        }
         Uri uri = resultCode == RESULT_OK && result != null ? result.getData() : null;
         if (uri != null && !"content".equals(uri.getScheme())) uri = null;
         if (requestCode == IMPORT) {

@@ -185,6 +185,7 @@ try {
   if (!updater) for (const name of updaterPermissions) manifest = manifest.replace(permissionLine(name), '');
   // A QA build can be pointed at a test server on the emulator's host for Check for updates.
   if (debug) manifest = manifest.replace('package="' + appId + '"', 'package="' + appId + '.qa"')
+    .replace('android:authorities="' + appId + '.history"', 'android:authorities="' + appId + '.qa.history"')
     .replace('<application', '<application android:debuggable="true"')
     .replace('android:usesCleartextTraffic="false"', 'android:usesCleartextTraffic="' + updater + '"');
   const manifestPath = path.join(work, 'AndroidManifest.xml');

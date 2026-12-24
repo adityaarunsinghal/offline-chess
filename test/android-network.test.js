@@ -9,7 +9,7 @@ const javaDir = 'android/src/com/adityasinghal/offlinechess/';
 
 test('only GitHubUpdater.java opens network connections', async () => {
   const names = (await readdir(new URL('../' + javaDir, import.meta.url))).filter(name => name.endsWith('.java')).sort();
-  assert.deepEqual(names, ['GitHubUpdater.java', 'MainActivity.java']);
+  assert.deepEqual(names, ['GitHubUpdater.java', 'HistoryProvider.java', 'MainActivity.java']);
   const network = /\bjava\.net\.|openConnection|HttpsURLConnection|\bSocket\b|DownloadManager|android\.net\.http/;
   const reaching = [];
   for (const name of names) if (network.test(await file(javaDir + name))) reaching.push(name);

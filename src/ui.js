@@ -47,6 +47,7 @@ const iconPaths = {
   settings: '<path d="M4 8h5m5 0h6M4 16h9m5 0h2"/><circle cx="11.5" cy="8" r="2.5"/><circle cx="15.5" cy="16" r="2.5"/>',
   trend: '<path d="M3 17l6-6 4 4 8-10m-6 0h6v6"/>',
   export: '<path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/>',
+  share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m9 10.5 6.5-4M9 13.5l6.5 4"/>',
   import: '<path d="M12 3v13m-5-5 5 5 5-5M4 16v4h16v-4"/>',
 };
 function icon(name) {
@@ -90,6 +91,7 @@ const GAMES_PER_HISTORY_PAGE = 5;
 let archivePage = 0;
 let noticeTimer;
 let importRequest = 0;
+let exportingHistory = false;
 let cachedStatsGames = null;
 let statsPageRendered = -1;
 const quality = createQualityStore();
@@ -119,7 +121,7 @@ function updateQualityViews() {
   if (dialog.open && modalKind === 'trends') updateTrends?.(store.state);
 }
 quality.subscribe(updateQualityViews);
-// Keeps moves for the newest games only, and asks before more than one game loses them.
+// A player can choose a move limit. Imported history is retained until they decide how to apply it.
 const retention = createRetention({
   dialog, dialogBody, quality, getStore: () => store, openDialog, openSettings, exportBackup, showNotice,
 });
@@ -773,6 +775,9 @@ function renderStats() {
     historyRows.push(`<div class="game-row"><div><strong>${resultNames[record.result]} vs ${escapeHtml(record.level.name)}</strong><small>${escapeHtml(dateLabel(record.endedAt))} · ${colorName(record.playerColor)} · ${reasons[record.reason]}<br>Rating ${stats.ratingHistory[i].rating} (${delta})</small></div>${action}</div>`);
   }
   const pager = pageCount > 1 ? `<div class="archive-pager"><button class="button small" id="prev-history" ${archivePage ? '' : 'disabled'}>Newer</button><span>${archivePage + 1} / ${pageCount}</span><button class="button small" id="next-history" ${archivePage + 1 < pageCount ? '' : 'disabled'}>Older</button></div>` : '';
+  const canShare = canShareHistory();
+  const driveHelp = canShare ? 'To save in Google Drive, choose Drive from the share menu.'
+    : 'To save in Google Drive, upload the exported file to Drive.';
   el('stats').innerHTML = `<div class="stats-header"><h1>Your record</h1><button class="button small" id="activity">${icon('trend')} Activity</button></div>
     <div class="stats-top"><div class="rating-card"><div class="kicker">Practice rating</div><div class="rating-value">${stats.rating}</div><p>${stats.provisional ? 'Provisional · ' + wordCount(stats.placementGamesRemaining, 'placement game') + ' left' : 'Established after ' + wordCount(PLACEMENT_GAMES, 'game')}</p></div>
     <div class="summary-card"><div class="stats-numbers">${countCards}</div></div></div>
@@ -781,7 +786,10 @@ function renderStats() {
     <section class="stats-card"><h2>By opponent</h2><table class="stat-rows"><thead><tr><th>Opponent</th><th class="num">Wins</th><th class="num">Draws</th><th class="num">Losses</th></tr></thead><tbody>${rows}</tbody></table></section>
     <section class="stats-card"><h2>By color</h2><table class="stat-rows"><thead><tr><th>Your color</th><th class="num">Wins</th><th class="num">Draws</th><th class="num">Losses</th></tr></thead><tbody>${colorRows}</tbody></table></section></div>
     <div><section class="stats-card"><div class="section-head"><h2>Game history</h2><span>${wordCount(stats.total,'game')}</span></div>${historyRows.join('') || '<p class="stat-note">Finish a game to review its moves and result.</p>'}${pager}</section>
-    <section class="stats-card"><h2>Device backup</h2><p class="field-note">Save your current position and game history in a file you can keep or move to another device.</p><div class="backup-actions"><button class="button small" id="export-backup">${icon('export')} Export backup</button><button class="button small" id="import-backup">${icon('import')} Import backup</button></div></section></div></div>`;
+    <section class="stats-card"><h2>Device backup</h2><p class="field-note">Export your current game and every saved game, including all available moves, in a dated file you can keep. ${driveHelp}</p>
+    <div class="backup-actions"><button class="button small" id="export-backup">${icon('export')} Export backup</button>
+    ${canShare ? '<button class="button small" id="share-history">' + icon('share') + ' Share history</button>' : ''}
+    <button class="button small" id="import-backup">${icon('import')} Import backup</button></div></section></div></div>`;
   el('activity').onclick = () => {
     openDialog('Activity', 'activity', '', true);
     activityRevision = store.state.archiveRevision;
@@ -800,6 +808,8 @@ function renderStats() {
   if (el('prev-history')) el('prev-history').onclick = () => turnHistoryPage(-1);
   if (el('next-history')) el('next-history').onclick = () => turnHistoryPage(1);
   el('export-backup').onclick = () => exportBackup();
+  if (canShare) el('share-history').onclick = () => exportBackup(showNotice, 'share');
+  updateHistoryControls();
   el('import-backup').onclick = () => el('backup-file').click();
 }
 
@@ -865,30 +875,92 @@ const gameEnd = createGameEnd({
   onReview: reviewFromBoard,
 });
 
-// `report` receives the outcome as a sentence, for a caller that shows it inside a dialog.
-async function exportBackup(report = showNotice) {
-  const filename = 'offline-chess-' + new Date().toISOString().slice(0,10) + '.json';
-  if (store.state.active) {
-    try { await store.flushPlayClock(); }
-    catch { /* Storage may be full. Export the available record and its local time samples. */ }
-  }
-  const data = store.exportBackup();
-  if (window.PocketChessAndroid?.saveFile) {
-    const onExport = event => {
-      const status = event.detail?.status;
-      report(status === 'saved' ? 'Backup saved.' : status === 'cancelled' ? 'Export canceled.' : 'Could not save the backup. Try again.');
-    };
-    window.addEventListener('pocketchess-export', onExport, { once:true });
-    try { window.PocketChessAndroid.saveFile(filename, 'application/json', data); }
-    catch { window.removeEventListener('pocketchess-export', onExport); report('Could not open the file picker. Try again.'); }
+const historyFileType = 'application/json';
+
+function canShareHistory() {
+  if (window.PocketChessAndroid?.shareHistory) return true;
+  if (!navigator.share || !navigator.canShare) return false;
+  try {
+    return navigator.canShare({ files: [new File(['{}'], 'history.json', { type: historyFileType })] });
+  } catch { return false; }
+}
+
+function updateHistoryControls() {
+  for (const control of document.querySelectorAll('#export-backup, #share-history')) control.disabled = exportingHistory;
+}
+
+// Listen before opening the picker or chooser, so an immediate bridge error is reported too.
+function androidFileResult(eventName, open) {
+  return new Promise((resolve, reject) => {
+    const onResult = event => resolve(event.detail?.status);
+    window.addEventListener(eventName, onResult, { once: true });
+    try { open(); }
+    catch (error) {
+      window.removeEventListener(eventName, onResult);
+      reject(error);
+    }
+  });
+}
+
+async function shareHistory(filename, data, report) {
+  const native = window.PocketChessAndroid;
+  if (native?.shareHistory) {
+    report('Opening the share menu…');
+    const status = await androidFileResult('pocketchess-share', () => native.shareHistory(filename, data));
+    if (status !== 'opened') throw new Error('Share menu unavailable');
+    report('Share menu opened. Finish saving in the app you choose.');
     return;
   }
-  const url = URL.createObjectURL(new Blob([data], {type:'application/json'}));
+  const files = [new File([data], filename, { type: historyFileType })];
+  if (!navigator.canShare({ files })) throw new Error('File sharing unavailable');
+  report('Opening the share menu…');
+  await navigator.share({ files });
+  report('History shared. Check the receiving app for your file.');
+}
+
+async function saveHistory(filename, data, report) {
+  const native = window.PocketChessAndroid;
+  if (native?.saveFile) {
+    report('Choose where to save your backup.');
+    const status = await androidFileResult('pocketchess-export', () => native.saveFile(filename, historyFileType, data));
+    report(status === 'saved' ? 'Backup saved.' : status === 'cancelled' ? 'Export canceled.' : 'Could not save the backup. Try again.');
+    return;
+  }
+  const url = URL.createObjectURL(new Blob([data], { type: historyFileType }));
   const link = document.createElement('a');
-  link.href = url; link.download = filename;
-  document.body.append(link); link.click(); link.remove();
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1500);
   report('Backup download started.');
+}
+
+// The retention question supplies its own status line and uses the same save path as Stats.
+async function exportBackup(report = showNotice, action = 'save') {
+  if (exportingHistory) {
+    report('A history export is already in progress.');
+    return;
+  }
+  exportingHistory = true;
+  updateHistoryControls();
+  try {
+    // Include checkpoints and games committed in other tabs before taking the snapshot.
+    try { await store.flushPlayClock(); }
+    catch { /* Storage may be full. Export the available record and its local time samples. */ }
+    const filename = 'history-until-' + new Date().toISOString().replaceAll(':', '-') + '.json';
+    const data = store.exportBackup();
+    if (action === 'share') await shareHistory(filename, data, report);
+    else await saveHistory(filename, data, report);
+  } catch (error) {
+    if (action === 'share') {
+      report(error.name === 'AbortError' ? 'Sharing canceled.' : 'Could not share your history. Use Export backup to save the file.');
+    } else report('Could not export the backup. Try again.');
+  } finally {
+    exportingHistory = false;
+    updateHistoryControls();
+  }
 }
 
 el('backup-file').onchange = async event => {

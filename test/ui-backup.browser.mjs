@@ -6,9 +6,13 @@ import path from 'node:path';
 import test from 'node:test';
 import { chromium } from '@playwright/test';
 import { createServer } from 'vite';
+import { summarizeGame } from '../src/model.js';
+import { backupText, makeArchive, makeReviews } from './archive-fixture.js';
 import { waitForHalfMoves } from './support.mjs';
 
-test('a valid backup can immediately follow a corrupt file and round-trip through the device record', async t => {
+const historyName = /^history-until-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z\.json$/;
+
+async function openStats(t, setup) {
   const cache = await mkdtemp(path.join(tmpdir(), 'offline-chess-backup-'));
   t.after(() => rm(cache, { recursive: true, force: true }));
   const server = await createServer({
@@ -19,9 +23,19 @@ test('a valid backup can immediately follow a corrupt file and round-trip throug
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const context = await browser.newContext({ viewport: { width: 320, height: 568 }, hasTouch: true, isMobile: true });
+  if (setup) await context.addInitScript(setup);
   const page = await context.newPage();
   await page.goto(server.resolvedUrls.local[0] + '#stats');
   await page.getByRole('heading', { name: 'Your record' }).waitFor();
+  return { page, context, server };
+}
+
+test('a valid backup can immediately follow a corrupt file and round-trip through the device record', async t => {
+  const { page, context, server } = await openStats(t, () => {
+    Object.defineProperty(navigator, 'canShare', { value: () => false });
+  });
+  assert.equal(await page.getByRole('button', { name: 'Share history' }).count(), 0);
+  await page.getByText(/upload the exported file to Drive/).waitFor();
   await page.locator('#backup-file').setInputFiles({
     name: 'broken.json', mimeType: 'application/json', buffer: Buffer.from('{'),
   });
@@ -59,6 +73,7 @@ test('a valid backup can immediately follow a corrupt file and round-trip throug
   const downloadEvent = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export backup' }).tap();
   const download = await downloadEvent;
+  assert.match(download.suggestedFilename(), historyName);
   assert.deepEqual(JSON.parse(await readFile(await download.path(), 'utf8')), backup);
 
   const empty = { format: 'pocket-chess', version: 1, games: [], active: null };
@@ -96,4 +111,98 @@ test('a valid backup can immediately follow a corrupt file and round-trip throug
   await chooseEmpty();
   await page.getByRole('heading', { name: 'Replace device record?' }).waitFor();
   assert.equal(await copy.textContent(), 'This file contains 0 finished games.');
+});
+
+// More games than fit on the first page, an unfinished position, time samples, and a
+// summary made on an earlier device all travel through the same file.
+async function importHistory(page) {
+  const games = makeArchive(8, { maxPlies: 16 });
+  games[0] = summarizeGame(games[0], makeReviews(games).get(games[0].id));
+  games[1].activeMs = 1250;
+  const active = { id: 'unfinished', playerColor: 'w', level: games[0].level, moves: ['e2e4', 'e7e5'], startedAt: 17, activeMs: 970 };
+  const text = backupText(games, active);
+  await page.locator('#backup-file').setInputFiles({
+    name: 'earlier-device.json', mimeType: 'application/json', buffer: Buffer.from(text),
+  });
+  await page.getByRole('dialog').getByRole('button', { name: 'Import backup' }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  return JSON.parse(text);
+}
+
+test('Android shares the entire history offline, reports the handoff, and can save the same file after a chooser error', async t => {
+  const { page, context } = await openStats(t, () => {
+    window.handoffs = [];
+    window.PocketChessAndroid = {
+      shareHistory(filename, text) { window.handoffs.push({ filename, text }); },
+      saveFile(filename, mime, text) { window.handoffs.push({ filename, mime, text }); },
+    };
+  });
+  const expected = await importHistory(page);
+  await context.setOffline(true);
+  const share = page.getByRole('button', { name: 'Share history' });
+  const save = page.getByRole('button', { name: 'Export backup' });
+  const result = (name, status) => page.evaluate(([name, status]) => {
+    window.dispatchEvent(new CustomEvent('pocketchess-' + name, { detail: { status } }));
+  }, [name, status]);
+  await page.getByText(/choose Drive from the share menu/).waitFor();
+  await share.tap();
+  await page.waitForFunction(() => window.handoffs.length === 1);
+  assert.equal(await save.isDisabled(), true);
+  assert.equal(await share.isDisabled(), true);
+  await page.evaluate(() => document.getElementById('share-history').click());
+  assert.equal(await page.evaluate(() => window.handoffs.length), 1);
+  const shared = await page.evaluate(() => window.handoffs[0]);
+  assert.match(shared.filename, historyName);
+  assert.deepEqual(JSON.parse(shared.text), expected);
+  await result('share', 'opened');
+  await page.getByText('Share menu opened. Finish saving in the app you choose.').waitFor();
+  await share.tap();
+  await page.waitForFunction(() => window.handoffs.length === 2);
+  await result('share', 'error');
+  await page.getByText('Could not share your history. Use Export backup to save the file.').waitFor();
+
+  await save.tap();
+  await page.waitForFunction(() => window.handoffs.length === 3);
+  await result('export', 'cancelled');
+  await page.getByText('Export canceled.').waitFor();
+  await save.tap();
+  await page.waitForFunction(() => window.handoffs.length === 4);
+  await result('export', 'saved');
+  await page.getByText('Backup saved.').waitFor();
+  const saved = await page.evaluate(() => window.handoffs.at(-1));
+  assert.match(saved.filename, historyName);
+  assert.notEqual(saved.filename, shared.filename);
+  assert.equal(saved.mime, 'application/json');
+  assert.equal(saved.text, shared.text);
+});
+
+test('browser file sharing supports cancellation, retry and download when the receiving app is unavailable', async t => {
+  const { page } = await openStats(t, () => {
+    Object.defineProperty(navigator, 'canShare', { value: ({ files }) => files?.length === 1 && files[0].type === 'application/json' });
+    Object.defineProperty(navigator, 'share', { value: async ({ files }) => {
+      if (!navigator.userActivation.isActive) throw new DOMException('User activation required', 'NotAllowedError');
+      if (window.shareError) throw new DOMException('Share interrupted', window.shareError);
+      window.sharedFile = { name: files[0].name, text: await files[0].text() };
+    } });
+  });
+  const expected = await importHistory(page);
+  const share = page.getByRole('button', { name: 'Share history' });
+  await page.evaluate(() => { window.shareError = 'AbortError'; });
+  await share.tap();
+  await page.getByText('Sharing canceled.').waitFor();
+  await page.evaluate(() => { window.shareError = 'NotAllowedError'; });
+  await share.tap();
+  await page.getByText('Could not share your history. Use Export backup to save the file.').waitFor();
+  await page.evaluate(() => { window.shareError = null; });
+  await share.tap();
+  await page.getByText('History shared. Check the receiving app for your file.').waitFor();
+  const shared = await page.evaluate(() => window.sharedFile);
+  assert.match(shared.name, historyName);
+  assert.deepEqual(JSON.parse(shared.text), expected);
+  const downloadEvent = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export backup' }).tap();
+  const download = await downloadEvent;
+  assert.match(download.suggestedFilename(), historyName);
+  assert.notEqual(download.suggestedFilename(), shared.name);
+  assert.equal(await readFile(await download.path(), 'utf8'), shared.text);
 });

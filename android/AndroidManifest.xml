@@ -15,6 +15,11 @@
         android:allowBackup="false"
         android:usesCleartextTraffic="false"
         android:supportsRtl="true">
+        <provider
+            android:name="com.adityasinghal.offlinechess.HistoryProvider"
+            android:authorities="com.adityasinghal.offlinechess.history"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <activity
             android:name="com.adityasinghal.offlinechess.MainActivity"
             android:exported="true"
