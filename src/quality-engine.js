@@ -1,6 +1,6 @@
 // Change when search, draw handling, tie handling, or the winning-chance threshold changes.
 // Saved results carry this name, so results from an earlier method are reviewed again.
-export const QUALITY_VERSION = 'garbo-review-2-depth3-quiescence-win10'
+export const QUALITY_VERSION = 'garbo-review-3-adaptive4-lines-win10'
 
 // Vite ships this self-contained rules module as an offline asset. Its URL also
 // works in development. The classic review worker can import it alongside GarboChess.

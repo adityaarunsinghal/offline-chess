@@ -8,8 +8,9 @@ import { createQualityEngine } from '../src/quality-engine.js'
 const engineFolder = new URL('../public/engine/', import.meta.url)
 const vendor = readFileSync(new URL('garbochess.js', engineFolder), 'utf8')
 const adapter = readFileSync(new URL('quality.js', engineFolder), 'utf8')
-function reviewWorker() {
-  const scope = vm.createContext({})
+function reviewWorker(now = () => 0) {
+  const scope = vm.createContext(vm.constants.DONT_CONTEXTIFY)
+  scope.performance = { now }
   scope.self = scope
   scope.importScripts = path => {
     assert.equal(path, './garbochess.js')
@@ -20,11 +21,22 @@ function reviewWorker() {
 }
 
 function review(worker, chess, san, history = []) {
-  const fen = chess.fen()
+  const fen = chess.fen({ forceEnpassantSquare: true })
   const choice = chess.moves({ verbose: true }).find(move => move.san === san)
   assert.ok(choice, 'Fixture move must be legal')
   const result = worker.evaluateChoice({ fen, history }, choice.lan, Chess)
   assert.equal(chess.moves({ verbose: true }).find(move => move.lan === result.bestMove)?.san, result.bestSan)
+  if (result.kind === 'miss') {
+    for (const [branch, firstMove] of [[result.playedLine, choice.lan], [result.bestLine, result.bestMove]]) {
+      assert.equal(branch[0], firstMove)
+      assert.ok(branch.length <= 6)
+      const position = new Chess(fen)
+      for (const uci of branch) {
+        assert.equal(position.isGameOver(), false)
+        assert.equal(position.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] }).lan, uci)
+      }
+    }
+  }
   return result
 }
 
@@ -81,12 +93,16 @@ test('capture, mate, stalemate and underpromotion change the actual review', () 
   const missed = review(worker, mate, 'Re7')
   assert.equal(missed.bestSan, 'Re8#')
   assert.equal(missed.reason, 'missed-mate')
+  assert.deepEqual(Array.from(missed.bestLine), ['e1e8'])
+  assert.deepEqual(Array.from(missed.playedLine), ['e1e7'])
   assert.equal(missed.lossCp, null)
 
   const exposedKing = new Chess()
   exposedKing.move('f3')
   exposedKing.move('e5')
-  assert.equal(review(worker, exposedKing, 'g4').reason, 'allows-mate')
+  const allowsMate = review(worker, exposedKing, 'g4')
+  assert.equal(allowsMate.reason, 'allows-mate')
+  assert.deepEqual(Array.from(allowsMate.playedLine), ['g2g4', 'd8h4'])
 
   const promotion = new Chess('8/5P1k/5K2/8/8/8/8/8 w - - 0 1')
   const stalemate = review(worker, promotion, 'f8=Q')
@@ -156,6 +172,7 @@ test('a third historical occurrence scores as a draw and an already finished roo
   const repeat = review(worker, chess, 'Kg1', history)
   assert.equal(repeat.kind, 'miss')
   assert.ok(repeat.lossCp > 400)
+  assert.deepEqual(Array.from(repeat.playedLine), ['f1g1'])
   assert.ok(review(worker, chess, 'Kg1').lossCp < 100)
   history.push(chess.fen())
   chess.move('Kg1')
@@ -207,22 +224,114 @@ test('restarts the entire comparison after a node cutoff and returns no partial 
     return choose(candidates, played, depth, ...args)
   }
   const result = review(worker, new Chess(), 'Nf3')
-  assert.deepEqual(passes, [[20, fullPlies], [20, 2]])
-  assert.equal(result.depth, 2)
+  assert.deepEqual(passes, [[20, fullPlies], [20, 2], [20, 3]])
+  assert.equal(result.depth, 3)
   assert.equal(result.reason, 'score')
   assert.ok(result.lossCp > 0)
-  worker.bestChoice = () => { throw exhausted }
-  assert.throws(() => review(worker, new Chess(), 'e4'), /did not complete/)
 })
 
-test('a real position that exceeds the node budget is graded at a shorter common depth', () => {
+test('exhausting every extended pass still grades all choices, preserving terminal positions', () => {
   const worker = reviewWorker()
-  // From a bot game: with many captures and checks in the air, one choice needs more positions
-  // than the budget allows at the full depth.
-  const chess = new Chess('4r1k1/5p2/1qn1bn1p/1p2b1p1/r1p1P1P1/3p1P1N/PBNP1K1P/R2Q1B1R w - - 0 24')
-  const result = review(worker, chess, 'Kg2')
-  assert.equal(result.depth, 2)
-  assert.ok(['best', 'good', 'miss'].includes(result.kind))
+  const exhausted = vm.runInContext('nodeBudgetReached', worker)
+  worker.search = () => { throw exhausted }
+  const mate = new Chess('6k1/5ppp/8/8/8/8/8/4R1K1 w - - 99 51')
+  const result = review(worker, mate, 'Re7')
+  assert.equal(result.quiescence, false)
+  assert.equal(result.depth, 1)
+  assert.equal(result.reason, 'missed-mate')
+  assert.deepEqual(Array.from(result.bestLine), ['e1e8'])
+  assert.deepEqual(Array.from(result.playedLine), ['e1e7'])
+})
+
+test('the deeper pass can find a Miss and withdraw a provisional Miss', () => {
+  const worker = reviewWorker()
+  const grade = worker.gradeChoice
+  let grades = []
+  worker.gradeChoice = (...args) => {
+    const result = grade(...args)
+    grades.push([result.depth, result.kind])
+    return result
+  }
+  // After Nf3 Nf6 e3, ...b5 offers the pawn to the white bishop.
+  const chess = new Chess('rnbqkb1r/pppppppp/5n2/8/8/4PN2/PPPP1PPP/RNBQKB1R b KQkq - 0 2')
+  const missed = review(worker, chess, 'b5')
+  assert.deepEqual(grades, [[3, 'good'], [4, 'miss']])
+  assert.deepEqual(Array.from(missed.playedLine.slice(0, 2)), ['b7b5', 'f1b5'])
+  grades = []
+  const blocked = new Chess('1nbqk2r/rpppnp1p/6p1/p1P1p3/8/P2P2P1/P3PP1P/R1BQKBNR w KQk - 1 7')
+  const forgiven = review(worker, blocked, 'e3')
+  assert.deepEqual(grades, [[3, 'miss'], [4, 'good']])
+  assert.equal(forgiven.playedLine, undefined)
+})
+
+test('expiration during a deeper pass keeps both lines and the grade from the last complete pass', () => {
+  // The clock advances only once the deeper deadline has been set.
+  let elapsed = 0
+  const worker = reviewWorker(() => elapsed)
+  const choose = worker.bestChoice
+  const grade = worker.gradeChoice
+  let first
+  worker.gradeChoice = (...args) => {
+    const result = grade(...args)
+    first ??= structuredClone(result)
+    return result
+  }
+  worker.bestChoice = (candidates, played, depth, ...args) => {
+    if (depth === 4) elapsed = 1000
+    return choose(candidates, played, depth, ...args)
+  }
+  const chess = new Chess('8/5pk1/6p1/8/3n4/1B6/5PPK/8 w - - 0 1')
+  const result = review(worker, chess, 'Kg1')
+  assert.equal(result.kind, 'miss')
+  assert.equal(result.depth, 3)
+  assert.deepEqual(structuredClone(result), first)
+  assert.equal(worker.GetFen(), chess.fen().split(' ').slice(0, 4).join(' '))
+})
+
+test('the node cap interrupts a capture sequence and restores the board', () => {
+  const worker = reviewWorker()
+  const fen = '6k1/8/8/3q4/8/3Q4/8/R5K1 w - - 0 1'
+  worker.InitializeFromFen(fen)
+  vm.runInContext('passNodes = 0; candidateNodes = 0; passLimit = 1; candidateLimit = 5000; deadline = Infinity', worker)
+  const root = worker.GetFen()
+  const exhausted = vm.runInContext('nodeBudgetReached', worker)
+  assert.throws(() => worker.search(0, 0, -Infinity, Infinity, 0, worker.historyCounts([])), error => error === exhausted)
+  assert.equal(worker.GetFen(), root)
+  assert.equal(vm.runInContext('passNodes', worker), 2)
+})
+
+test('the capture search judges minor-piece endings by the chess.js material rule', () => {
+  const worker = reviewWorker()
+  for (const fen of [
+    '7k/8/8/8/8/8/8/K7 w - - 0 1',
+    '7k/8/8/8/8/8/8/KN6 w - - 0 1',
+    '7k/8/8/8/8/8/8/KNN5 w - - 0 1',
+    '7k/7b/8/8/8/8/8/K1B5 w - - 0 1',
+    '7k/6b1/8/8/8/8/8/K1B5 w - - 0 1',
+    '7k/7b/8/8/8/8/8/K1B1B3 w - - 0 1',
+  ]) {
+    assert.equal(worker.InitializeFromFen(fen), '')
+    assert.equal(worker.insufficientMaterial(), new Chess(fen).isInsufficientMaterial(), fen)
+  }
+})
+
+test('a repeated position inside the search can supply the third occurrence', () => {
+  const worker = reviewWorker()
+  const fen = '7k/8/8/8/8/8/8/R5K1 b - - 4 3'
+  const chess = new Chess(fen)
+  worker.InitializeFromFen(fen)
+  const prior = worker.historyCounts([fen])
+  const empty = worker.historyCounts([])
+  for (const [index, san] of ['Kh7', 'Kf1', 'Kh8', 'Kg1', 'Kh7', 'Kf1', 'Kh8', 'Kg1'].entries()) {
+    const uci = chess.move(san).lan
+    const move = worker.orderedMoves().find(candidate => worker.FormatMove(candidate) === uci)
+    assert.ok(worker.legalMove(move))
+    const ply = index + 1
+    if (ply === 4 || ply === 8) {
+      assert.equal(worker.isThirdOccurrence(4 + ply, ply, prior), true)
+      assert.equal(worker.isThirdOccurrence(4 + ply, ply, empty), ply === 8)
+    }
+  }
 })
 
 test('client reuses its worker and abort discards late messages before a fresh review', async t => {

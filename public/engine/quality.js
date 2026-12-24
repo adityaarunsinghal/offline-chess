@@ -1,37 +1,41 @@
 // Offline archive reviewer. This classic worker owns its board and never changes the play engine's state.
 importScripts('./garbochess.js')
 
-// Our fixed-depth search uses GarboChess's move generator, evaluation and quiescence search,
-// without its adaptive cutoffs, twofold-repetition shortcut, or large live-play transposition table.
+// Use the bundled move generator and evaluation. The reviewer owns the search so
+// that its limits, drawn positions and reported variations apply at every ply.
 g_hashSize = 1
 g_hashMask = 0
 ResetGame()
 
 const fullPlies = 3
-// Counts full-width and quiescence positions together.
 const nodesPerCandidate = 5000
+const deeperNodes = 20000
+const deeperMs = 350
+const linePlies = 6
 const nodeBudgetReached = Symbol('node budget reached')
 const mateScore = maxEval
-// A move is a Miss when it gives up at least this many points of winning chance.
 const missWinDrop = 10
+const reviewWinDrop = 6
 let rules
-let nodes
+
+// A move-order hint only. A collision cannot supply a score or an illegal move.
+const preferredMoves = new Int32Array(8192)
+const variation = Array.from({ length: linePlies }, () => new Int32Array(linePlies))
+let passNodes, candidateNodes, passLimit, candidateLimit, deadline
 
 function repetitionKey(fen) {
   return fen.split(' ').slice(0, 4).join(' ')
 }
 
-function repeatedPositions(history, fen) {
+function historyCounts(history) {
   const seen = new Set()
-  const repeated = new Set()
-  for (const position of [...history, fen]) {
+  const twice = new Set()
+  for (const position of history) {
     const key = repetitionKey(position)
-    if (seen.has(key)) repeated.add(key)
+    if (seen.has(key)) twice.add(key)
     seen.add(key)
   }
-  // The full-width search reaches at most three plies. Each descendant can match a given
-  // position at most once during these plies, since repetitions need four moves.
-  return repeated
+  return { seen, twice }
 }
 
 function changesMaterialOrPawns(move) {
@@ -41,16 +45,33 @@ function changesMaterialOrPawns(move) {
 function legalMove(move) {
   // Garbo's rejected castle clears the en-passant square before its early return.
   const ep = g_enPassentSquare
-  if (MakeMove(move)) return true
-  g_enPassentSquare = ep
-  return false
+  if (!MakeMove(move)) {
+    g_enPassentSquare = ep
+    return false
+  }
+  // chess.js counts a double push with an adjacent enemy pawn (even one pinned
+  // to its king) separately from the same placement without the en-passant right.
+  if (g_enPassentSquare !== -1) {
+    const to = (move >> 8) & 255
+    const pawn = (g_toMove === colorWhite ? colorWhite : colorBlack) | piecePawn
+    if (g_board[to - 1] !== pawn && g_board[to + 1] !== pawn) g_enPassentSquare = -1
+  }
+  return true
 }
 
-function orderedMoves() {
+function orderedMoves(capturesOnly = false) {
   const moves = []
   GenerateCaptureMoves(moves)
   moves.sort((a, b) => ScoreMove(b) - ScoreMove(a))
-  GenerateAllMoves(moves)
+  if (!capturesOnly) {
+    GenerateAllMoves(moves)
+    const hint = preferredMoves[g_hashKeyLow & (preferredMoves.length - 1)]
+    const index = hint ? moves.indexOf(hint) : -1
+    if (index > 0) {
+      moves.splice(index, 1)
+      moves.unshift(hint)
+    }
+  }
   return moves
 }
 
@@ -64,57 +85,105 @@ function hasLegalMove(moves) {
   return false
 }
 
-function hasMajorPieceOrPawn() {
-  return g_pieceCount[piecePawn] || g_pieceCount[colorWhite | piecePawn]
-    || g_pieceCount[pieceQueen] || g_pieceCount[colorWhite | pieceQueen]
-    || g_pieceCount[pieceRook] || g_pieceCount[colorWhite | pieceRook]
+function insufficientMaterial() {
+  for (const piece of [piecePawn, pieceQueen, pieceRook]) {
+    if (g_pieceCount[piece] || g_pieceCount[colorWhite | piece]) return false
+  }
+  const knights = g_pieceCount[pieceKnight] + g_pieceCount[colorWhite | pieceKnight]
+  const bishops = g_pieceCount[pieceBishop] + g_pieceCount[colorWhite | pieceBishop]
+  if (knights + bishops <= 1) return true
+  if (knights) return false
+  // Only kings and bishops remain. A mate is possible if both square colours are occupied by bishops.
+  let bishopColour = -1
+  for (const piece of [pieceBishop, colorWhite | pieceBishop]) {
+    for (let index = 0; index < g_pieceCount[piece]; index++) {
+      const square = g_pieceList[(piece << 4) + index]
+      const colour = ((square >> 4) ^ square) & 1
+      if (bishopColour >= 0 && colour !== bishopColour) return false
+      bishopColour = colour
+    }
+  }
+  return true
 }
 
-function drawnPosition(halfMoves, ply, repeated, Chess) {
-  if (halfMoves >= 100) return true
-  // Any pawn move or capture since the root makes earlier positions unreachable.
-  if (halfMoves >= ply && repeated.size && repeated.has(GetFen())) return true
-  // Only a small class of minor-piece endings needs the full chess.js material rule.
-  if (!hasMajorPieceOrPawn()) return new Chess(GetFen() + ' ' + halfMoves + ' 1').isInsufficientMaterial()
-  return false
+function isThirdOccurrence(halfMoves, ply, history) {
+  if (halfMoves < 8) return false
+  const reachesHistory = halfMoves >= ply
+  if (reachesHistory && history.twice.size && history.twice.has(GetFen())) return true
+  // Returning to the same placement needs at least four reversible plies. Count
+  // ancestors on this branch as well as positions before the recorded move.
+  const earliest = g_moveCount - Math.min(halfMoves, ply)
+  let matches = 0
+  for (let index = g_moveCount - 4; index >= earliest; index -= 2) {
+    const prior = g_moveUndoStack[index]
+    if (prior.hashKeyLow === g_hashKeyLow && prior.hashKeyHigh === g_hashKeyHigh &&
+        prior.castleRights === g_castleRights && prior.ep === g_enPassentSquare) matches++
+  }
+  return matches >= 2 || matches === 1 && reachesHistory && history.seen.has(GetFen())
 }
 
-// GarboChess's quiescence search follows captures, and every reply to a check, until the
-// position is quiet. It reports a forced mate inside those lines as one fixed score.
-function quiescence(alpha, beta, ply) {
-  const score = QSearch(alpha, beta, 0)
-  if (score <= minEval + 1) return -mateScore + ply + 2
-  if (score >= maxEval - 1) return mateScore - ply - 1
-  return score
+function drawnPosition(halfMoves, ply, history) {
+  return halfMoves >= 100 || isThirdOccurrence(halfMoves, ply, history) || insufficientMaterial()
 }
 
-function search(fullRemaining, ply, alpha, beta, halfMoves, repeated, Chess) {
-  if (++nodes + g_qNodeCount > nodesPerCandidate) throw nodeBudgetReached
-  const moves = orderedMoves()
+function saveVariation(ply, move) {
+  if (ply >= linePlies) return
+  const line = variation[ply]
+  line[ply] = move
+  if (ply + 1 < linePlies) {
+    for (let next = ply + 1; next < linePlies; next++) {
+      line[next] = variation[ply + 1][next]
+      if (!line[next]) break
+    }
+  }
+}
+
+function search(remaining, ply, alpha, beta, halfMoves, history) {
+  passNodes++
+  candidateNodes++
+  if (passNodes > passLimit || candidateNodes > candidateLimit ||
+      (passNodes & 63) === 0 && performance.now() >= deadline) throw nodeBudgetReached
+  if (ply < linePlies) variation[ply][ply] = 0
   const mateOrStalemate = g_inCheck ? -mateScore + ply : 0
-  const atHorizon = fullRemaining === 0
-
-  const isDraw = drawnPosition(halfMoves, ply, repeated, Chess)
-  if (atHorizon || isDraw) {
-    if (!hasLegalMove(moves)) return mateOrStalemate
-    if (isDraw) return 0
-    return quiescence(alpha, beta, ply)
+  if (drawnPosition(halfMoves, ply, history)) {
+    return g_inCheck && !hasLegalMove(orderedMoves()) ? mateOrStalemate : 0
   }
 
+  // At the horizon, follow sound captures. A checked king must try every escape.
+  const capturesOnly = remaining <= 0 && !g_inCheck
+  const moves = orderedMoves(capturesOnly)
   let best = -Infinity
+  if (capturesOnly) {
+    if (!hasLegalMove(moves)) {
+      const quiet = []
+      GenerateAllMoves(quiet)
+      if (!hasLegalMove(quiet)) return 0 // stalemate, including within a capture sequence
+    }
+    best = Evaluate()
+    if (best >= beta) return best
+    alpha = Math.max(alpha, best)
+  }
+
+  let bestMove = 0
   for (const move of moves) {
+    if (capturesOnly && !See(move)) continue
     const nextClock = changesMaterialOrPawns(move) ? 0 : halfMoves + 1
     if (!legalMove(move)) continue
     let score
     try {
-      score = -search(fullRemaining - 1, ply + 1, -beta, -alpha, nextClock, repeated, Chess)
+      score = -search(remaining - 1, ply + 1, -beta, -alpha, nextClock, history)
     } finally {
       UnmakeMove(move)
     }
-    best = Math.max(best, score)
+    if (score > best) {
+      best = score
+      bestMove = move
+      saveVariation(ply, move)
+    }
     if (best >= beta) break
     alpha = Math.max(alpha, best)
   }
+  if (bestMove && remaining > 0) preferredMoves[g_hashKeyLow & (preferredMoves.length - 1)] = bestMove
   return best === -Infinity ? mateOrStalemate : best
 }
 
@@ -149,32 +218,55 @@ function classify(best, played, depth) {
   return { ...result, kind: 'miss', reason: best.score >= maxMateBuffer ? 'missed-mate' : 'allows-mate' }
 }
 
+function staticScore(halfMoves, history) {
+  if (!hasLegalMove(orderedMoves())) return g_inCheck ? -mateScore + 1 : 0
+  if (drawnPosition(halfMoves, 1, history)) return 0
+  return Evaluate()
+}
+
 // The played move receives an exact score first. Every other choice then only has to show
-// whether it beats the best score so far, so most of them stop early. Ties keep the earlier
-// choice, which leaves the played move first and otherwise preserves chess.js legal order.
-function bestChoice(candidates, played, depth, halfMoves, repeated, Chess) {
+// whether it beats the best score so far, so most of them stop early. The played move
+// wins ties. On the deeper pass the previous best goes next to improve pruning.
+function bestChoice(candidates, played, depth, halfMoves, history, previousBest = played, staticOnly = false) {
   let best = played
-  for (const candidate of [played, ...candidates.filter(other => other !== played)]) {
+  const others = candidates.filter(candidate => candidate !== played && candidate !== previousBest)
+  const choices = previousBest === played ? [played, ...others] : [played, previousBest, ...others]
+  for (const candidate of choices) {
     const move = candidate.move
     const nextClock = changesMaterialOrPawns(move) ? 0 : halfMoves + 1
     if (!legalMove(move)) throw new Error('The engines disagree about a legal move.')
-    nodes = 0
-    g_qNodeCount = 0
+    candidateNodes = 0
     try {
       const floor = candidate === played ? -Infinity : best.score
-      candidate.score = -search(depth - 1, 1, -Infinity, -floor, nextClock, repeated, Chess)
+      candidate.score = staticOnly ? -staticScore(nextClock, history)
+        : -search(depth - 1, 1, -Infinity, -floor, nextClock, history)
     } finally {
       UnmakeMove(move)
     }
-    if (candidate.score > best.score) best = candidate
+    if (candidate === played || candidate.score > best.score) {
+      best = candidate
+      best.line = [candidate.uci]
+      if (!staticOnly) {
+        for (let ply = 1; ply < linePlies && variation[1][ply]; ply++) best.line.push(FormatMove(variation[1][ply]))
+      }
+    }
   }
   return best
 }
 
+function gradeChoice(best, played, depth) {
+  const result = classify(best, played, depth)
+  if (result.kind === 'miss') {
+    result.playedLine = played.line
+    result.bestLine = best.line
+  }
+  return result
+}
+
 function evaluateChoice({ fen, history = [] }, playedUci, Chess) {
   const chess = new Chess(fen)
-  const current = repetitionKey(chess.fen())
-  if (chess.isGameOver() || history.filter(previous => repetitionKey(previous) === current).length >= 2) {
+  const prior = historyCounts(history)
+  if (chess.isGameOver() || prior.twice.has(repetitionKey(fen))) {
     throw new Error('This position was already finished.')
   }
   const legal = chess.moves({ verbose: true })
@@ -190,6 +282,7 @@ function evaluateChoice({ fen, history = [] }, playedUci, Chess) {
   const fields = fen.split(' ')
   const ep = fields[3]
   g_enPassentSquare = ep === '-' ? -1 : MakeSquare(8 - Number(ep[1]), ep.charCodeAt(0) - 97)
+  preferredMoves.fill(0)
   const engineLegal = new Map()
   for (const move of orderedMoves()) {
     if (!legalMove(move)) continue
@@ -202,19 +295,42 @@ function evaluateChoice({ fen, history = [] }, playedUci, Chess) {
   }
 
   const halfMoves = Number(fields[4])
-  const repeated = repeatedPositions(history, fen)
-  // If a candidate needs too many nodes, discard the whole pass and compare EVERY
-  // candidate at the same shorter horizon. The final pass asks for one quiescence
-  // search per candidate, which cannot be interrupted and therefore always completes.
   const played = candidates.find(candidate => candidate.uci === playedUci)
   for (const depth of [fullPlies, 2, 1]) {
+    passNodes = 0
+    passLimit = nodesPerCandidate * candidates.length
+    candidateLimit = nodesPerCandidate
+    deadline = Infinity
+    let best
     try {
-      return classify(bestChoice(candidates, played, depth, halfMoves, repeated, Chess), played, depth)
+      best = bestChoice(candidates, played, depth, halfMoves, prior)
     } catch (error) {
       if (error !== nodeBudgetReached) throw error
+      continue
+    }
+
+    const result = gradeChoice(best, played, depth)
+    const nearMiss = result.kind === 'good' && winPercent(best.score) - winPercent(played.score) >= reviewWinDrop
+    if (result.kind !== 'miss' && !nearMiss && depth === fullPlies) return result
+
+    // Give uncertain or shallow grades one extra ply. Only a complete comparison
+    // can replace the saved grade and its lines, even if the played move or leading
+    // alternative has already finished when the shared budget expires.
+    passNodes = 0
+    passLimit = deeperNodes
+    candidateLimit = deeperNodes
+    deadline = performance.now() + deeperMs
+    try {
+      return gradeChoice(bestChoice(candidates, played, depth + 1, halfMoves, prior, best), played, depth + 1)
+    } catch (error) {
+      if (error !== nodeBudgetReached) throw error
+      return result
     }
   }
-  throw new Error('Move review did not complete for every legal choice.')
+  // Even a one-ply search can run out of nodes in a long succession of captures
+  // and checks. Finish every legal choice at one ply without capture extensions.
+  const best = bestChoice(candidates, played, 1, halfMoves, prior, played, true)
+  return { ...gradeChoice(best, played, 1), quiescence: false }
 }
 
 self.onmessage = async ({ data }) => {

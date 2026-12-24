@@ -63,7 +63,7 @@ export function renderQualitySummary(container, quality, record) {
   const method = element('details', 'pc-quality-method');
   const methodTitle = element('summary', 'pc-quality-method-title', 'How moves are rated');
   const methodCopy = element('p', 'pc-quality-method-copy',
-    'Analysis compares legal moves at the same depth and follows captures. Best includes ties. A Miss costs at least 10 percentage points of estimated winning chance, misses a forced mate, or allows an avoidable mate. Good moves give up less or keep the same forced-mate outcome. Deeper analysis can differ.');
+    'Your legal moves are compared at the same depth. Close calls and possible misses get a deeper look when time allows. Best includes ties. A Miss gives up at least 10 points of estimated winning chance, misses a forced mate, or allows an avoidable mate. Other choices are Good.');
   const exclusions = element('p', 'pc-quality-method-copy', perGame
     ? 'Only your moves with at least two legal options count.'
     : 'Percentages count analyzed moves where you had a choice.');
