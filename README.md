@@ -24,7 +24,7 @@ Open the downloaded APK and tap **Install**. If Android asks, allow installation
 - **Stats** shows five games per history page. In **Game review**, tap **Next miss** and compare **Your move** with **Suggested move**. When a continuation is available, **Show why** lets you watch it or step through it. **First miss** takes you back to the beginning of the misses.
 - Move review rates your choices **Best**, **Great**, **OK**, or **Miss**. Below the best score, losing less than 3 percentage points of estimated winning chance is **Great**. Losing 3 to under 10 is **OK**. A move with only one legal option is **Forced**.
 - When you first open Stats after updating to 1.10.0, it rerates your saved move lists once and resumes where it left off. Older games saved only as summaries keep their original **Good** counts.
-- In **Trends**, switch the x-axis between **Date** and **Game number**. Game number lets you compare games played on the same day. Choose the last 10, last 30, or all games. The app remembers your axis, range, statistic and filters.
+- In **Trends**, choose **Date** or **Game number**. With **All opponents**, the legend shows who you played. Select a point to see the opponents in that date or game group. Turn off **Show opponent colors** for a plain chart. Trends remembers your choice, statistic, axis, ranges and filters.
 
 ## Keep your games
 

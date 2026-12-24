@@ -1,0 +1,1 @@
+In Stats → Trends, All opponents now colors the chart by opponent. A compact legend identifies the colors, and stripes mark periods with games against more than one opponent. Use Show opponent colors to turn the shading on or off. Trends remembers your choice.
