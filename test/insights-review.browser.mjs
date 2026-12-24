@@ -60,7 +60,8 @@ async function reviewFixture(t, viewport) {
         moveAt: (_, ply) => {
           const category = window.ratings[(ply - offset) / 2];
           if (category === 'miss' && playerColor === 'b' && ply === 1) {
-            return { category, bestMove: 'c7c5', bestSan: 'c5', reason: 'score', lossCp: 120 };
+            return { category, bestMove: 'c7c5', bestSan: 'c5', reason: 'score', lossCp: 120,
+              playedLine: ['e7e5', 'g1f3', 'b8c6'], bestLine: ['c7c5', 'g1f3', 'd7d6'] };
           }
           return category ? { category, bestSan: 'Nf3' } : null;
         },
@@ -306,6 +307,88 @@ test('Miss comparisons replay the selected move, hold its ending, and respect pa
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await pause.waitFor();
   await page.waitForFunction(count => window.slides.length > count, leftMiss);
+  assert.deepEqual(errors, []);
+});
+
+test('Show why loops a possible line while the game cursor stays on the Miss and offers still steps', async t => {
+  const { page, errors } = await reviewFixture(t, { width: 320, height: 640 });
+  const action = name => page.getByRole('button', { name, exact: true });
+  const caption = page.locator('.pc-replay-caption strong');
+  const steps = page.getByRole('group', { name: 'Possible line' });
+  const played = action('Black, move 1, e5');
+  const suggested = page.getByRole('button', { name: /^Suggested move/ });
+  const selectedStep = () => steps.locator('[aria-pressed="true"]').textContent();
+  await page.evaluate(() => {
+    localStorage.setItem('pocket-chess-move-animation-speed', '120');
+    window.openReview('b');
+    window.rate(['miss']);
+  });
+  await action('Next miss').click();
+  assert.equal(await steps.isVisible(), false);
+  await action('Show why').click();
+  assert.deepEqual(await steps.getByRole('button').allTextContents(), ['1… e5', '2. Nf3', '2… Nc6']);
+  assert.equal(await action('Hide why').getAttribute('aria-expanded'), 'true');
+  await caption.filter({ hasText: 'Possible line · 2… Nc6' }).waitFor();
+  assert.equal(await played.getAttribute('aria-current'), 'step');
+  assert.equal(await selectedStep(), '2… Nc6');
+  await caption.filter({ hasText: '1… e5' }).waitFor();
+  assert.equal(await selectedStep(), '1… e5');
+
+  await action('Pause replay').click();
+  await suggested.click();
+  assert.deepEqual(await steps.getByRole('button').allTextContents(), ['1… c5', '2. Nf3', '2… d6']);
+  await action('2… d6').focus();
+  await page.keyboard.press('Space');
+  const board = page.locator('.pc-replay-board');
+  assert.equal(await selectedStep(), '2… d6');
+  for (const square of ['c5', 'f3', 'd6']) assert.equal(await board.locator('[data-square="' + square + '"] img').count(), 1);
+  const selectedBoard = await board.getAttribute('aria-label');
+  await page.evaluate(() => {
+    window.rate([null, 'good']);
+    window.refreshReview.setVisible(false);
+    window.refreshReview.setVisible(true);
+  });
+  await page.waitForTimeout(1250);
+  assert.equal(await board.getAttribute('aria-label'), selectedBoard);
+  assert.equal(await focused(page), '2… d6');
+  assert.equal(await played.getAttribute('aria-current'), 'step');
+  await action('Resume replay').click();
+  await page.evaluate(() => window.refreshReview.setVisible(false));
+  await page.waitForTimeout(1250);
+  assert.equal(await selectedStep(), '2… d6');
+  await page.evaluate(() => window.refreshReview.setVisible(true));
+  await caption.filter({ hasText: 'Suggested move · 1… c5' }).waitFor();
+  await action('Hide why').click();
+  assert.equal(await steps.isVisible(), false);
+  assert.equal(await suggested.getAttribute('aria-pressed'), 'true');
+  assert.equal(await caption.textContent(), 'Suggested move · 1… c5');
+
+  // Still line playback works both with the user's Off setting and System default
+  // on a reduced-motion device. Historical transport always follows the game.
+  for (const speed of ['0', 'system']) {
+    await page.evaluate(value => localStorage.setItem('pocket-chess-move-animation-speed', value), speed);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await played.click();
+    await action('Show why').click();
+    assert.equal(await action('Pause replay').isVisible(), false);
+    await action('2… Nc6').click();
+    assert.equal(await board.locator('.pc-motion-traveler').count(), 0);
+    assert.equal(await caption.textContent(), 'Possible line · 2… Nc6');
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await caption.textContent(), '2. Nf3');
+    assert.equal(await steps.isVisible(), false);
+    assert.equal(await action('White, move 2, Nf3').getAttribute('aria-current'), 'step');
+  }
+
+  await played.click();
+  await action('Show why').click();
+  await action('2… Nc6').click();
+  await page.evaluate(() => window.rate(['good']));
+  assert.equal(await steps.isVisible(), false);
+  assert.equal(await action('Show why').isVisible(), false);
+  assert.equal(await caption.textContent(), '1… e5');
+  assert.equal(await board.evaluate(node => node === document.activeElement), true);
+  assert.equal(await played.getAttribute('aria-current'), 'step');
   assert.deepEqual(errors, []);
 });
 

@@ -378,36 +378,50 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
   comparisonControls.setAttribute('aria-label', 'Compare moves');
   let comparison, comparedMove, comparedResult;
   let viewingEngine = false;
+  let continuation = null, lineStep = 0;
   let visible = !document.hidden, paused = false;
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
-  // The destination board and its accessible description stay in place. Each slide
-  // reconstructs the prior position visually, including captures, promotions and castling.
+  function chosenMove() { return viewingEngine ? comparison.alternative : comparedMove; }
+  function availableContinuation() {
+    const branch = viewingEngine ? comparison?.better : comparison?.played;
+    return branch?.line.length > 1 ? branch : null;
+  }
+
+  // Each slide reconstructs the prior position over the destination board.
+  // A single-move replay keeps the board still between slides. Show why advances
+  // only its own line index, leaving the recorded game and score-sheet cursor alone.
   function replayComparison(backwardsFrom) {
-    if (!visible || paused || !comparison) return;
-    const choice = viewingEngine ? comparison.alternative : comparedMove;
+    if (!visible || paused || !comparison || playback.hidden) return;
     let timer, stopped = false;
     const stop = trackBoardEffect(board, () => { stopped = true; clearTimeout(timer); });
-    function slide(move = choice, backwards = false) {
+    function slide(move, backwards = false) {
       const done = !document.hidden && animateMove(board, move, pieceUrl, backwards);
       if (!done) { stop(); return; }
       done.then(finished => {
-        if (finished && !stopped) timer = setTimeout(slide, 1000);
-        else stop();
+        if (!finished || stopped) { stop(); return; }
+        timer = setTimeout(() => {
+          if (document.hidden || !board.isConnected || !getMoveAnimationMs()) { stop(); return; }
+          if (continuation?.line.length > 1) showLineStep((lineStep + 1) % continuation.line.length);
+          slide(continuation?.line[lineStep] ?? chosenMove());
+        }, 1000);
       });
     }
-    slide(backwardsFrom ?? choice, Boolean(backwardsFrom));
+    slide(backwardsFrom ?? continuation?.line[lineStep] ?? chosenMove(), Boolean(backwardsFrom));
   }
 
   function comparisonButton(label, engine) {
     const control = button('pc-compare-move', undefined, () => {
       if (!comparison) return;
       stopBoardMotion(board);
-      if (viewingEngine !== engine) {
-        viewingEngine = engine;
-        updatePressed();
-        showPosition(engine ? comparison.alternative : comparedMove);
-      }
+      const changed = viewingEngine !== engine;
+      viewingEngine = engine;
+      if (changed && continuation) setContinuation(availableContinuation());
+      if (continuation) showLineStep(0);
+      else if (changed) showPosition(chosenMove());
+      updatePressed();
+      updateReason();
+      updatePlaybackControl();
       replayComparison();
     });
     control.append(element('span', '', label), element('strong'));
@@ -423,6 +437,55 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
   });
   comparisonControls.append(playedButton, engineButton, playback);
 
+  const reasonRow = element('div', 'pc-review-reason');
+  const whyButton = button('pc-show-why', 'Show why', () => {
+    if (!comparison) return;
+    stopBoardMotion(board);
+    setContinuation(continuation ? null : availableContinuation());
+    showPosition(chosenMove());
+    updateReason();
+    replayComparison();
+  });
+  if (selectedQuality) {
+    selectedQuality.id = replayId + '-reason';
+    reasonRow.append(selectedQuality, whyButton);
+  }
+  const linePanel = element('div', 'pc-possible-line');
+  linePanel.id = replayId + '-line';
+  linePanel.setAttribute('role', 'group');
+  linePanel.setAttribute('aria-label', 'Possible line');
+  whyButton.setAttribute('aria-controls', replayId + '-reason ' + linePanel.id);
+  const lineMoves = element('div', 'pc-line-moves');
+  linePanel.append(element('span', 'pc-line-label', 'Possible line'), lineMoves);
+
+  function setContinuation(branch) {
+    continuation = branch;
+    lineStep = 0;
+    whyButton.textContent = branch ? 'Hide why' : 'Show why';
+    whyButton.setAttribute('aria-expanded', String(Boolean(branch)));
+    linePanel.hidden = !branch;
+    lineMoves.replaceChildren();
+    if (!linePanel.hidden) {
+      branch.line.forEach((move, index) => {
+        const control = button('pc-line-move', moveLabel(current - 1 + index, move), () => {
+          stopBoardMotion(board);
+          paused = true;
+          updatePlaybackControl();
+          showLineStep(index);
+        });
+        control.setAttribute('aria-pressed', String(index === 0));
+        lineMoves.append(control);
+      });
+    }
+    updatePlaybackControl();
+  }
+
+  function showLineStep(index) {
+    lineStep = index;
+    Array.from(lineMoves.children).forEach((control, i) => control.setAttribute('aria-pressed', String(index === i)));
+    showPosition(continuation.line[index]);
+  }
+
   function updatePlaybackControl() {
     const canAnimate = Boolean(comparison && getMoveAnimationMs() && typeof board.animate === 'function');
     if (!canAnimate && document.activeElement === playback) (viewingEngine ? engineButton : playedButton).focus();
@@ -430,6 +493,9 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
     playback.dataset.paused = String(paused);
     playback.title = paused ? 'Resume replay' : 'Pause replay';
     playback.setAttribute('aria-label', playback.title);
+    // Avoid repeated announcements during automatic playback. Manual selections
+    // announce the resulting board caption and expose the same steps as buttons.
+    positionLabel.setAttribute('aria-live', continuation && canAnimate && !paused ? 'off' : 'polite');
     if (comparison && visible) {
       reducedMotion.addEventListener('change', motionPreferenceChanged);
       window.addEventListener('storage', motionPreferenceChanged);
@@ -451,6 +517,17 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
   function updatePressed() {
     playedButton.setAttribute('aria-pressed', String(!viewingEngine));
     engineButton.setAttribute('aria-pressed', String(viewingEngine));
+    const hasLine = Boolean(availableContinuation());
+    if (!hasLine && document.activeElement === whyButton) {
+      const choice = viewingEngine ? engineButton : playedButton;
+      (comparison ? choice : board).focus({ preventScroll: true });
+    }
+    whyButton.hidden = !hasLine;
+  }
+
+  function updateReason() {
+    renderSelectedMoveQuality(selectedQuality, quality, record, comparedMove, comparedResult,
+      continuation?.reason ?? comparison?.explanation);
   }
 
   function updateSelectedQuality() {
@@ -458,13 +535,27 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
     const move = moves[current - 1];
     const result = move?.color === record.playerColor ? quality.moveAt(record, current - 1) : null;
     // Analysis notifications for other moves must not interrupt the preview in progress.
-    const previousAlternative = comparison?.alternative.lan;
+    let changed = false;
     if (move !== comparedMove || result !== comparedResult) {
+      const previousAlternative = comparison?.alternative.lan;
       comparedMove = move;
       comparedResult = result;
       comparison = result?.category === 'miss' ? buildMissReview(move, result, moves, current - 1) : null;
-      if (comparison?.alternative.lan !== previousAlternative) viewingEngine = false;
-      if (!comparison && comparisonControls.contains(document.activeElement)) board.focus({ preventScroll: true });
+      changed = comparison?.alternative.lan !== previousAlternative;
+      if (!comparison && (comparisonControls.contains(document.activeElement)
+          || whyButton === document.activeElement || linePanel.contains(document.activeElement))) board.focus({ preventScroll: true });
+      if (changed) {
+        viewingEngine = false;
+        if (comparison && linePanel.contains(document.activeElement)) whyButton.focus({ preventScroll: true });
+        setContinuation(null);
+      } else if (continuation) {
+        const branch = availableContinuation();
+        if (!branch || branch.line.length !== continuation.line.length || branch.line.some((step, i) => step.lan !== continuation.line[i].lan)) {
+          if (linePanel.contains(document.activeElement)) whyButton.focus({ preventScroll: true });
+          setContinuation(branch);
+          changed = true;
+        } else continuation = branch;
+      }
       comparisonControls.hidden = !comparison;
       reviewBar.classList.toggle('pc-comparing', Boolean(comparison));
       if (comparison) {
@@ -474,25 +565,30 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
       updatePlaybackControl();
     }
     updatePressed();
-    renderSelectedMoveQuality(selectedQuality, quality, record, move, result, comparison?.explanation);
-    return comparison?.alternative.lan !== previousAlternative;
+    updateReason();
+    return changed;
   }
 
   function showPosition(move) {
     const position = new Chess(move?.after ?? startingFen);
-    const notation = move ? moveLabel(current - 1, move) : 'Starting position';
-    const title = viewingEngine ? 'Suggested move · ' + notation : notation;
+    const notation = move ? moveLabel(current - 1 + lineStep, move) : 'Starting position';
+    const title = lineStep ? 'Possible line · ' + notation : viewingEngine ? 'Suggested move · ' + notation : notation;
     paintBoard(board, position, move, record.playerColor, title, pieceUrl);
-    const turn = viewingEngine ? 'Preview' : current === moves.length ? 'Final position' : turnLabel(position.turn()) + ' to move';
+    const turn = continuation?.line.length > 1 ? 'Step ' + (lineStep + 1) + ' of ' + continuation.line.length
+      : viewingEngine ? 'Preview' : current === moves.length ? 'Final position' : turnLabel(position.turn()) + ' to move';
     positionLabel.replaceChildren(element('strong', null, title), element('span', null, turn));
   }
 
   function seek(ply, replayMiss = false) {
     if (ply < 0 || ply > moves.length) return;
     const previous = current;
-    const wasPreviewing = viewingEngine;
+    const wasPreviewing = viewingEngine || continuation;
     viewingEngine = false;
     stopBoardMotion(board);
+    if (continuation) {
+      if (linePanel.contains(document.activeElement)) board.focus({ preventScroll: true });
+      setContinuation(null);
+    }
     moveButtons[current - 1]?.removeAttribute('aria-current');
     current = ply;
     updateMissLabel();
@@ -534,7 +630,8 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
   footer.append(download, downloadStatus);
   root.append(intro, board, positionLabel);
   if (ratedMoves.length) {
-    reviewBar.append(comparisonControls, selectedQuality, nextMiss);
+    reviewBar.append(comparisonControls, reasonRow, linePanel, nextMiss);
+    setContinuation(null);
     root.append(reviewBar);
   } else if (selectedQuality) root.append(selectedQuality);
   root.append(controls);
@@ -566,10 +663,10 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
   if (!quality) return;
   function update() {
     updateSummary();
-    const wasPreviewing = viewingEngine;
+    const wasPreviewing = viewingEngine || continuation;
     if (updateSelectedQuality()) {
       stopBoardMotion(board);
-      if (wasPreviewing) showPosition(comparedMove);
+      if (wasPreviewing) showPosition(comparison ? chosenMove() : comparedMove);
       replayComparison();
     }
     updateRatings();

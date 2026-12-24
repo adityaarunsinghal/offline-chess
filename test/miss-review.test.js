@@ -9,19 +9,28 @@ function position(line) {
   return chess;
 }
 
-function review(chess, playedSan, bestSan, reason = 'score', lossCp = 165) {
+function reviewDetail(chess, playedSan, bestSan, reason = 'score', lossCp = 165, lines = {}) {
   const moves = chess.moves({ verbose: true });
   const played = moves.find(move => move.san === playedSan);
   const best = moves.find(move => move.san === bestSan);
   assert.ok(played && best);
-  const result = { category: 'miss', bestMove: best.lan, bestSan, reason, lossCp };
+  const result = { category: 'miss', bestMove: best.lan, bestSan, reason, lossCp, ...lines };
   const before = chess.fen();
   const history = [...chess.history({ verbose: true }), played];
   const detail = buildMissReview(played, Object.freeze(result), history, history.length - 1);
   assert.equal(chess.fen(), before);
   assert.deepEqual(detail.alternative, best);
-  return detail.explanation;
+  for (const branch of [detail.played, detail.better]) {
+    const replay = new Chess(before);
+    for (const move of branch.line) {
+      assert.ok(!replay.isGameOver());
+      assert.deepEqual(replay.move(move), move);
+    }
+  }
+  return detail;
 }
+
+function review(...args) { return reviewDetail(...args).explanation; }
 
 test('identifies mate on the better move and a draw on the played move', () => {
   const chess = new Chess('6k1/5ppp/8/8/8/8/8/4R1K1 w - - 99 51');
@@ -49,17 +58,30 @@ test('explains stalemate and rook underpromotion from the cached missed-mate eva
   const chess = new Chess('8/5P1k/5K2/8/8/8/8/8 w - - 0 1');
   const text = review(chess, 'f8=Q', 'f8=R', 'missed-mate', null);
   assert.match(text, /f8=Q draws by stalemate/);
-  assert.match(text, /Analysis found a forced mate for you after f8=R/);
+  assert.match(text, /Analysis found a mating line for you after f8=R/);
   const played = chess.move('f8=Q');
   assert.equal(buildMissReview(played, { category: 'miss', bestMove: 'f7f8', bestSan: 'f8=R' }), null);
   assert.equal(buildMissReview(played, { category: 'miss', bestMove: 'f7f8b', bestSan: 'f8=R' }), null);
 });
 
-test('attributes a longer mating line to the cached analysis', () => {
+test('shows the queen sacrifice and how removing the knight changes the same check', () => {
   const chess = position('e4 e5 Bc4 d6 Nf3 Bg4 Nc3 g6 Nxe5');
-  const text = review(chess, 'Bxd1', 'dxe5', 'allows-mate', null);
-  assert.equal(text, 'Analysis found a forced mate against you after Bxd1.');
-  assert.doesNotMatch(text, /next move|#/);
+  for (const playedLine of [undefined, ['g4d1', 'c4f7', 'e8e7'], ['g4d1', 'c4f7', 'e8e7', 'c3d5']]) {
+    const detail = reviewDetail(chess, 'Bxd1', 'dxe5', 'allows-mate', null, { playedLine });
+    assert.equal(detail.explanation, 'Taking the queen allows mate in two.');
+    assert.equal(detail.played.reason, detail.explanation);
+    assert.deepEqual(detail.played.line.map(move => move.san), ['Bxd1', 'Bxf7+', 'Ke7', 'Nd5#']);
+    assert.deepEqual(detail.better.line.map(move => move.san), ['dxe5', 'Bxf7+', 'Kxf7']);
+    assert.match(detail.better.reason, /Taking the knight.*king.*checking bishop on f7/);
+  }
+});
+
+test('a possible mating variation with other legal defenses does not prove mate in two', () => {
+  const chess = new Chess('6k1/8/5K2/8/8/8/R7/4R3 w - - 0 1');
+  const detail = reviewDetail(chess, 'Ra3', 'Rg2+', 'missed-mate', null, { bestLine: ['a2g2', 'g8h8', 'e1h1'] });
+  assert.deepEqual(detail.better.line.map(move => move.san), ['Rg2+', 'Kh8', 'Rh1#']);
+  assert.match(detail.better.reason, /rook gives checkmate on h1 in this line/);
+  assert.doesNotMatch(detail.explanation + detail.better.reason, /forced|mate in two/);
 });
 
 test('detects a repetition draw on the played move and evaluates the alternative separately', () => {
@@ -110,7 +132,38 @@ test('says which piece could be saved when taken, or protected when still on the
   const bishop = new Chess('8/5pk1/6p1/8/3n4/1B6/5PPK/8 w - - 0 1');
   assert.equal(review(bishop, 'Kg1', 'Bd1'), 'You could have protected your bishop.');
   const queen = new Chess('6k1/8/3q4/3r4/8/8/3Q4/R5K1 w - - 0 1');
-  assert.equal(review(queen, 'Qxd5+', 'Ra8+'), 'You could have protected your queen.');
+  const choices = reviewDetail(queen, 'Qxd5+', 'Ra8+');
+  assert.equal(choices.explanation, 'You could have protected your queen.');
+  assert.deepEqual(choices.played.line.map(move => move.san), ['Qxd5+', 'Qxd5']);
+  assert.equal(choices.played.reason, 'You trade your queen for a rook.');
+  assert.match(choices.better.reason, /queen out of reach on d2/);
+  const defended = new Chess('6k1/8/3q4/3r4/2B5/8/3Q4/R5K1 w - - 0 1');
+  const recapture = reviewDetail(defended, 'Qxd5+', 'Ra8+');
+  assert.doesNotMatch(recapture.played.reason, /trade your queen/);
+});
+
+test('replays each cached branch from its own root, limits length and replaces malformed lines', () => {
+  const chess = new Chess();
+  const args = [chess, 'e4', 'd4', 'score', 165];
+  const stored = { playedLine: ['e2e4', 'e7e6', 'd2d4', 'd7d5', 'e4e5', 'c7c5', 'c2c3'], bestLine: ['d2d4', 'g8f6', 'c2c4'] };
+  const { played, better } = reviewDetail(...args, stored);
+  assert.deepEqual(played.line.map(move => move.san), ['e4', 'e6', 'd4', 'd5', 'e5', 'c5']);
+  assert.deepEqual(better.line.map(move => move.san), ['d4', 'Nf6', 'c4']);
+  const older = reviewDetail(...args);
+  assert.deepEqual(older.played.line.map(move => move.san), ['e4']);
+  assert.deepEqual(older.better.line.map(move => move.san), ['d4']);
+  for (const bad of ['e2e4', ['d2d4', 'g8f6'], ['e2e4', 'e7e5', 'e4e8'], ['e2e4', 'e7e5q'], ['e2e4', null]]) {
+    const detail = reviewDetail(...args, { ...stored, playedLine: bad });
+    assert.deepEqual(detail.played, older.played);
+    assert.deepEqual(detail.better, better);
+  }
+});
+
+test('stops a cached line at a repetition reached inside the preview', () => {
+  const chess = new Chess('7k/8/8/8/8/8/8/R5K1 b - - 0 1');
+  for (const san of 'Kh7 Kf1 Kh8 Kg1 Kh7 Kf1'.split(' ')) chess.move(san);
+  const detail = reviewDetail(chess, 'Kh8', 'Kg6', 'score', 165, { playedLine: ['h7h8', 'f1g1', 'h8h7'] });
+  assert.deepEqual(detail.played.line.map(move => move.san), ['Kh8', 'Kg1']);
 });
 
 test('names the captured piece and its original square, including en passant', () => {
@@ -126,6 +179,8 @@ test('describes quiet and checking alternatives with the estimated score differe
   const check = review(position('e4 e5 Nf3 d6'), 'a3', 'Bb5+');
   assert.match(check, /You could have given check/);
   assert.match(check, /Analysis rates Bb5\+ about 1.7 pawns better/);
+  const discovered = new Chess('4k3/4Bppp/8/8/8/8/8/4R1K1 w - - 0 1');
+  assert.equal(reviewDetail(discovered, 'Kf2', 'Bd6+').better.reason, 'Bd6+ uncovers a check.');
 });
 
 test('resolves SAN-only alternatives and rejects wrong positions, conflicting moves and invalid scores', () => {

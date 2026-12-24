@@ -176,6 +176,16 @@ test('Stats and Game review rate archived player choices, retain replay during u
     await assertPosition(board, [...beforeG4, 'g4']);
   }
 
+  // Follow the mating reply from the worker's real result. Each step is a
+  // preview: the archive row still identifies g4, even on the checkmated board.
+  const possibleLine = page.getByRole('group', { name: 'Possible line' });
+  await action('Show why').tap();
+  assert.match(await selected.textContent(), /mate/i);
+  await possibleLine.getByRole('button', { name: '2… Qh4#', exact: true }).tap();
+  await assertPosition(board, [...beforeG4, 'g4', 'Qh4#']);
+  assert.equal(await action('White, move 2, g4').getAttribute('aria-current'), 'step');
+  assert.equal(await page.locator('.pc-replay-caption strong').textContent(), 'Possible line · 2… Qh4#');
+
   // Export while the alternative is still on the board, then reselect the
   // same score-sheet row and navigate into the historical checkmate.
   await engine.tap();
@@ -185,6 +195,7 @@ test('Stats and Game review rate archived player choices, retain replay during u
   exported.loadPgn(await readFile(await (await download).path(), 'utf8'));
   assert.deepEqual(exported.history(), ['f3', 'e5', 'g4', 'Qh4#']);
   await action('White, move 2, g4').click();
+  assert.equal(await possibleLine.isVisible(), false);
   await assertPosition(board, [...beforeG4, 'g4']);
   await engine.tap();
   await action('Next').click();
@@ -241,6 +252,13 @@ test('Black can replay a missed checkmate from the last ply and return to the re
   assert.equal(await board.locator('[data-square]').first().getAttribute('data-square'), 'h1');
   assert.match(await page.locator('.pc-selected-quality').textContent(), /mate/i);
   assert.equal(await button('Next').isDisabled(), true);
+  await button('Show why').click();
+  await engine.click();
+  assert.equal(await button('Show why').isVisible(), false, 'the suggested move already shows checkmate');
+  assert.equal(await button('Hide why').isVisible(), false);
+  assert.equal(await page.getByRole('group', { name: 'Possible line' }).isVisible(), false);
+  await played.click();
+  assert.equal(await button('Show why').isVisible(), true);
 
   // Pause each real slide on its first frame so rapid choices and their
   // actual origin squares can be checked at any machine speed.
