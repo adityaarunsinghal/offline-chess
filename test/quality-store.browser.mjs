@@ -36,6 +36,8 @@ async function session(t) {
             signal.addEventListener('abort', () => { aborted.push(played); reject(signal.reason); }, { once: true }));
           if (played === bad) return {};
           const kind = ({ g1f3: 'best', f3g1: 'good', e2e4: 'miss', f1c4: 'forced' })[played] ?? 'good';
+          if (kind === 'miss') return { kind, bestMove: 'd2d4', bestSan: 'd4', lossCp: 200,
+            depth: 4, reason: 'score', playedLine: ['e2e4', 'e7e5'], bestLine: ['d2d4', 'd7d5'] };
           return { kind, bestMove: played, bestSan: played, lossCp: kind === 'forced' ? null : 0,
             depth: 2, reason: kind === 'forced' ? 'forced' : 'score' };
         },
@@ -154,6 +156,9 @@ test('overlapping cache writers adopt the committed prefix, and a fresh store re
   await page.evaluate(() => { quality.setGames([white]); quality.setActive(true); });
   await page.waitForFunction(() => quality.summary().status === 'complete');
   assert.deepEqual(await page.evaluate(() => [calls.length, quality.summary().analyzed]), [0, 4]);
+  const miss = await page.evaluate(() => quality.moveAt(white, 4));
+  assert.deepEqual(miss.playedLine, ['e2e4', 'e7e5']);
+  assert.deepEqual(miss.bestLine, ['d2d4', 'd7d5']);
 });
 
 test('a legacy archive and a live Undo reach the real local evaluator through version 1 game records', async t => {

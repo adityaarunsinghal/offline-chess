@@ -337,12 +337,82 @@ test('a game that loses its moves before its review is finished keeps what was c
   assert.deepEqual([receipt.reReviewed, receipt.staleRemoved, receipt.cached], [0, true, 2]);
 });
 
+test('upgrading from 1.8.3 keeps the longest exact saved prefix when a game loses its moves', async t => {
+  const { context, open } = await session(t);
+  const page = await context.newPage();
+  await open(page);
+  const earlier = 'garbo-review-2-depth3-quiescence-win10';
+  const moves = ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4', 'g8f6', 'd2d3'];
+  const games = ['at-launch', 'interrupted', 'caught-up', 'replaced'].map((id, index) => ({
+    id, playerColor: 'w', level: { id: 'club', name: 'Club', rating: 1250 }, moves,
+    startedAt: 1000 + index * 2000, result: 'loss', reason: 'resignation', endedAt: 2000 + index * 2000,
+  }));
+  const receipt = await page.evaluate(async ({ text, earlier }) => {
+    await store.replaceBackup(text);
+    const [immediate, interrupted, caughtUp, replaced] = store.state.games;
+    const oldKey = game => JSON.stringify([earlier, game.id, game.playerColor, game.moves.join(' ')]);
+    const old = completeReview(immediate).map(move => ({ ...move, category: 'miss', lossCp: 300 }));
+    await inCache('readwrite', cache => {
+      cache.put([old[0], old[1], {}, old[3]], oldKey(immediate));
+      cache.put(old, oldKey(interrupted));
+      cache.put(old.slice(0, 2), oldKey(caughtUp));
+      for (const game of [immediate, replaced]) {
+        cache.put(old, oldKey({ ...game, playerColor: 'b' }));
+        cache.put(old, oldKey({ ...game, moves: [...game.moves, 'd7d6'] }));
+      }
+    });
+    const quality = createQualityStore({ createEngine: mockEngine });
+    const replacement = (await quality.reviewCounts([replaced]))[0];
+    await slim(quality, { keep: 3, single: true });
+    const beforeStats = store.state.games[0].review;
+    const reviewTwo = async game => {
+      quality.setGames(store.state.games);
+      quality.prioritize(game);
+      block = 'f1c4';
+      quality.setActive(true);
+      await until(() => calls.at(-1) === block && quality.summary(game).analyzed === 2);
+      quality.setActive(false);
+    };
+    await reviewTwo(interrupted);
+    await slim(quality, { keep: 2, single: true });
+    await reviewTwo(caughtUp);
+    const { best, good, miss, forced } = quality.summary(caughtUp);
+    await slim(quality, { keep: 1, single: true });
+    const folded = store.state.games.map(game => game.review);
+    const keys = await inCache('readonly', cache => cache.getAllKeys());
+    const exactRemoved = [immediate, interrupted, caughtUp].every(game => !keys.includes(oldKey(game)) && !keys.includes(reviewKey(game)));
+    quality.close();
+    // An imported archive can contain only summaries. A late writer leaves a review behind.
+    const summaries = [...store.state.games.slice(0, 3), model.summarizeGame(replaced, replacement)];
+    await store.replaceBackup(JSON.stringify({ format: 'pocket-chess', version: 2, games: summaries, active: null }));
+    await inCache('readwrite', cache => { cache.put(old, oldKey(interrupted)); });
+    const reopened = createQualityStore({ createEngine: mockEngine });
+    reopened.setGames(store.state.games);
+    reopened.setActive(true);
+    const remaining = await reopened.storageUse();
+    const totals = reopened.summary();
+    reopened.close();
+    return { current: QUALITY_VERSION, beforeStats, replacement, folded, exactRemoved, caughtUp: { best, good, miss, forced },
+      remaining, totals };
+  }, { text: backupText(games), earlier });
+
+  assert.notEqual(receipt.current, earlier);
+  assert.deepEqual(receipt.replacement, { method: receipt.current, best: 0, good: 0, miss: 0, forced: 0 });
+  assert.deepEqual(receipt.beforeStats, { method: earlier, best: 0, good: 0, miss: 2, forced: 0 });
+  assert.deepEqual(receipt.folded[1], { method: earlier, best: 0, good: 0, miss: 4, forced: 0 });
+  assert.deepEqual(receipt.folded[2], { method: receipt.current, ...receipt.caughtUp });
+  assert.equal(Object.values(receipt.caughtUp).reduce((sum, value) => sum + value, 0), 2);
+  assert.equal(receipt.exactRemoved, true);
+  assert.deepEqual([receipt.totals.total, receipt.totals.analyzed, receipt.totals.unavailable, receipt.totals.earlier], [16, 8, 8, 6]);
+  assert.deepEqual(receipt.remaining, { games: 0, bytes: 0 });
+});
+
 test('after a change of review method a summary keeps its counts once, and games with moves are reviewed again', async t => {
   const { context, open } = await session(t);
   const page = await context.newPage();
   await open(page);
   const level = { id: 'club', name: 'Club', rating: 1250 };
-  const earlier = 'garbo-review-1-depth3-tactical1-pawn100';
+  const earlier = 'garbo-review-2-depth3-quiescence-win10';
   const receipt = await page.evaluate(async ({ level, earlier }) => {
     const { renderQualitySummary } = await import('/src/quality-view.js');
     const moves = ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4', 'g8f6', 'd2d3'];

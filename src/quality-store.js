@@ -3,6 +3,7 @@ import { isSummary, playerMoveCount } from './model.js';
 import { createQualityEngine, QUALITY_VERSION } from './quality-engine.js';
 
 const categories = ['best', 'good', 'miss', 'forced'];
+const uciMove = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
 const storageWarning = 'Could not save or load move analysis on this device. Retry analysis to continue.';
 const engineWarning = 'Some moves could not be analyzed. Retry analysis to continue.';
 
@@ -39,10 +40,16 @@ function tally(results) {
 }
 
 function validResult(result) {
-  return categories.includes(result?.category) && /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(result.bestMove)
+  return categories.includes(result?.category) && uciMove.test(result.bestMove)
     && typeof result.bestSan === 'string' && result.bestSan.length > 0
     && (result.lossCp === null || Number.isFinite(result.lossCp) && result.lossCp >= 0)
     && Number.isInteger(result.depth) && result.depth >= 0 && typeof result.reason === 'string';
+}
+
+// Lines are optional. A missing or malformed preview must not discard a usable rating.
+function saveLine(move, field, line, firstMove) {
+  if (Array.isArray(line) && line.length >= 1 && line.length <= 6 && line[0] === firstMove
+    && line.every(uci => typeof uci === 'string' && uciMove.test(uci))) move[field] = line;
 }
 
 // The value is a contiguous prefix of the human's moves. An invalid suffix can
@@ -79,17 +86,30 @@ function openCache(factory, name) {
   });
 }
 
-// A changed review method saves under a new version and never reads the earlier keys.
-// Remove those results so that each method does not leave its predecessor's on the device.
-function dropOtherVersions(db) {
-  try {
+// Index the earlier methods by exact game, side and line. Their counts may still be
+// needed if the game loses its moves before the current method finishes reviewing it.
+function earlierReviewKeys(db) {
+  return new Promise((resolve, reject) => {
     const current = JSON.stringify([QUALITY_VERSION]).slice(0, -1) + ',';
-    const store = db.transaction('games', 'readwrite').objectStore('games');
-    store.delete(IDBKeyRange.upperBound(current, true));
-    store.delete(IDBKeyRange.lowerBound(current + '\uffff', true));
-  } catch {
-    // Unread results only take up space. Review continues without this cleanup.
-  }
+    const tx = db.transaction('games', 'readonly');
+    const store = tx.objectStore('games');
+    const before = store.getAllKeys(IDBKeyRange.upperBound(current, true));
+    const after = store.getAllKeys(IDBKeyRange.lowerBound(current + '\uffff', true));
+    tx.onabort = () => reject(tx.error);
+    tx.oncomplete = () => {
+      const keys = new Map();
+      for (const key of [...before.result, ...after.result]) {
+        let parts;
+        try { parts = JSON.parse(key); } catch { continue; }
+        if (!Array.isArray(parts) || parts.length !== 4
+          || typeof parts[0] !== 'string' || !/^[A-Za-z0-9._-]{1,80}$/.test(parts[0])) continue;
+        const currentKey = JSON.stringify([QUALITY_VERSION, ...parts.slice(1)]);
+        if (!keys.has(currentKey)) keys.set(currentKey, []);
+        keys.get(currentKey).push(key);
+      }
+      resolve(keys);
+    };
+  });
 }
 
 // A summary's review was folded into its record when its moves were removed. A result still
@@ -115,18 +135,35 @@ function dropSummaryReviews(db, games) {
 
 // Saved results for games given as `{ key, total }`. With many games, list the keys first:
 // an imported record can hold thousands of games and no saved result at all.
-function readSaved(db, wanted) {
+function readSaved(db, wanted, earlier) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction('games', 'readonly');
     const store = tx.objectStore('games');
     let reads;
-    const readAll = present => { reads = wanted.map(({ key }) => !present || present.has(key) ? store.get(key) : null); };
+    const readAll = present => {
+      reads = wanted.map(({ key }) => [key, ...(earlier.get(key) ?? [])]
+        .filter(candidate => !present || present.has(candidate))
+        .map(candidate => ({ key: candidate, request: store.get(candidate) })));
+    };
     if (wanted.length > 64) {
       const keys = store.getAllKeys();
       keys.onsuccess = () => readAll(new Set(keys.result));
     } else readAll();
     tx.onabort = () => reject(tx.error);
-    tx.oncomplete = () => resolve(reads.map((read, i) => read ? validPrefix(read.result, wanted[i].total) : []));
+    tx.oncomplete = () => resolve(reads.map((candidates, i) => {
+      // A summary has one method. Keep the longest committed prefix, with ties
+      // going to the current method; overlapping moves are never added together.
+      let best = [];
+      let method = QUALITY_VERSION;
+      for (const { key, request } of candidates) {
+        const results = validPrefix(request.result, wanted[i].total);
+        if (results.length > best.length) {
+          best = results;
+          method = key === wanted[i].key ? QUALITY_VERSION : JSON.parse(key)[0];
+        }
+      }
+      return { method, ...tally(best) };
+    }));
   });
 }
 
@@ -182,6 +219,9 @@ function saveMove(db, entry, index, move) {
         if (!saved || saved.length <= index) {
           saved = [...entry.results.slice(0, index), move];
           store.put(saved, entry.key);
+        }
+        if (saved.length === entry.total && entry.earlierKeys) {
+          for (const key of entry.earlierKeys) store.delete(key);
         }
       } catch (error) {
         failure = error;
@@ -246,6 +286,7 @@ export function createQualityStore(options = {}) {
   let closed = false;
   let run;
   let db;
+  let earlierKeys;
   let opening;
   let swept = false;
   let cacheFailed = false;
@@ -292,10 +333,16 @@ export function createQualityStore(options = {}) {
       try {
         await advance(cursor, entry.game, ply, signal);
         if (signal.aborted) return;
-        const { kind, bestMove, bestSan, lossCp, reason, depth } = await engine.evaluateChoice(
-          { fen: cursor.chess.fen(), history: cursor.history }, entry.game.moves[ply], signal);
+        const played = entry.game.moves[ply];
+        const { kind, bestMove, bestSan, lossCp, reason, depth, playedLine, bestLine, quiescence } = await engine.evaluateChoice(
+          { fen: cursor.chess.fen({ forceEnpassantSquare: true }), history: cursor.history }, played, signal);
         move = { category: kind, bestMove, bestSan, lossCp, reason, depth };
+        if (quiescence === false) move.quiescence = false;
         if (!validResult(move)) throw new Error('Incomplete engine result.');
+        if (kind === 'miss') {
+          saveLine(move, 'playedLine', playedLine, played);
+          saveLine(move, 'bestLine', bestLine, bestMove);
+        }
       } catch {
         if (!signal.aborted) { entry.failed = true; notify(); }
         return;
@@ -314,13 +361,21 @@ export function createQualityStore(options = {}) {
       const factory = 'indexedDB' in options ? options.indexedDB : globalThis.indexedDB;
       const opened = await openCache(factory, options.databaseName ?? 'pocket-chess-move-quality');
       if (closed) { opened.close(); return undefined; }
+      let changed = false;
       opened.onversionchange = () => {
+        changed = true;
         opened.close();
         if (db === opened) db = undefined;
         cacheFailed = true;
         stop();
       };
-      dropOtherVersions(opened);
+      try {
+        earlierKeys = await earlierReviewKeys(opened);
+      } catch (error) {
+        opened.close();
+        throw error;
+      }
+      if (closed || changed) { opened.close(); return undefined; }
       db = opened;
       return opened;
     })().finally(() => { opening = undefined; });
@@ -342,7 +397,14 @@ export function createQualityStore(options = {}) {
     for (let i = 0; i < unread.length && !signal.aborted; i += 32) {
       const batch = unread.slice(i, i + 32);
       const saved = await readBatch(db, batch);
-      batch.forEach((entry, j) => { accept(entry, saved[j]); entry.loaded = true; });
+      const obsolete = [];
+      batch.forEach((entry, j) => {
+        accept(entry, saved[j]);
+        entry.loaded = true;
+        entry.earlierKeys = earlierKeys.get(entry.key);
+        if (entry.results.length === entry.total && entry.earlierKeys) obsolete.push(...entry.earlierKeys);
+      });
+      if (obsolete.length) await deleteKeys(db, obsolete);
       notify();
       if (i + 32 < unread.length) await idle(signal);
     }
@@ -358,7 +420,7 @@ export function createQualityStore(options = {}) {
   }
 
   function start() {
-    if (run || !visible() || cacheFailed || !nextEntry()) return;
+    if (run || !visible() || cacheFailed || !nextEntry() && (swept || !entries.size)) return;
     const controller = new AbortController();
     run = controller;
     processQueue(controller.signal)
@@ -463,12 +525,13 @@ export function createQualityStore(options = {}) {
      */
     async reviewCounts(records) {
       const wanted = records.map(record => ({ key: gameKey(record), total: playerMoveCount(record) }));
-      const saved = await readSaved(await requireDb(), wanted);
-      return saved.map(results => ({ method: QUALITY_VERSION, ...tally(results) }));
+      return readSaved(await requireDb(), wanted, earlierKeys);
     },
     /** Remove the saved reviews of games whose moves are no longer kept. */
     async forget(records) {
-      await deleteKeys(await requireDb(), records.map(gameKey));
+      const cache = await requireDb();
+      const keys = records.map(gameKey).flatMap(key => [key, ...(earlierKeys.get(key) ?? [])]);
+      await deleteKeys(cache, keys);
     },
     /** How many games have a saved review, and about how many bytes those reviews take. */
     async storageUse() {
