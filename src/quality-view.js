@@ -64,7 +64,7 @@ export function renderQualitySummary(container, quality, record) {
   const method = element('details', 'pc-quality-method');
   const methodTitle = element('summary', 'pc-quality-method-title', 'How moves are rated');
   const methodCopy = element('p', 'pc-quality-method-copy',
-    'Your legal moves are compared at the same depth. Close calls and possible misses get a deeper look when time allows. Best is the highest-rated move, including ties.');
+    'Your move is compared with the suggested move on this device. Best includes moves that tie for the top score.');
   const thresholds = element('p', 'pc-quality-method-copy',
     'Great gives up less than 3 percentage points of estimated winning chance. OK gives up 3 to under 10 points. A Miss gives up 10 or more points, misses a forced mate, or allows an avoidable mate. If only the number of moves until mate changes, the move is Great.');
   const exclusions = element('p', 'pc-quality-method-copy', perGame

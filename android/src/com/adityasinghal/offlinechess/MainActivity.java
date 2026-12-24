@@ -57,6 +57,7 @@ import java.util.concurrent.Executors;
 public final class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
     private static final Map<String, String> ASSET_HEADERS;
+    private static final Map<String, String> STOCKFISH_HEADERS;
     static {
         Map<String, String> headers = new HashMap<>();
         headers.put("Cache-Control", "no-store");
@@ -64,6 +65,10 @@ public final class MainActivity extends Activity {
             + "style-src 'self' 'unsafe-inline'; worker-src 'self'; frame-src 'none'; "
             + "object-src 'none'; form-action 'none'; base-uri 'self'");
         ASSET_HEADERS = Collections.unmodifiableMap(headers);
+        Map<String, String> stockfish = new HashMap<>(headers);
+        // Only this local worker compiles WebAssembly and fetches its bundled binary.
+        stockfish.put("Content-Security-Policy", "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'");
+        STOCKFISH_HEADERS = Collections.unmodifiableMap(stockfish);
     }
     private static final String START = "https://" + HOST + "/index.html";
     private static final int IMPORT = 31;
@@ -316,7 +321,7 @@ public final class MainActivity extends Activity {
         try {
             InputStream body = assets.open(name, AssetManager.ACCESS_STREAMING);
             return new WebResourceResponse(mimeType(name), null, 200, "OK",
-                ASSET_HEADERS, body);
+                name.equals("engine/stockfish/stockfish-19-lite-single.js") ? STOCKFISH_HEADERS : ASSET_HEADERS, body);
         } catch (IOException error) {
             return missingResource();
         }

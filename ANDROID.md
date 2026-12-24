@@ -104,6 +104,8 @@ Increment the numeric `major.minor.patch` version in the package and lockfile fo
 
 ## Publish a release
 
+The move reviewer includes Stockfish.js Lite and its evaluation network. Include a link to its complete corresponding source beside the APK in the release notes. Release 2.0.0 provides `stockfish-19.0.2-lite-source.tar.gz`, with the source, weights, licenses and build instructions for the bundled binary. When changing the binary, publish its matching source archive and update the bundled notice. [Stockfish source and checksums](public/licenses/stockfish-SOURCE.txt)
+
 Tag the release commit as `v<version>`. From a clean checkout of that tag, build the unsigned APK in the container, sign that file on the host, verify the signed file against the source, and attach it to the GitHub release under the fixed name `offline-chess.apk`. The fixed name keeps the README's download link pointing at the newest version, and Check for updates in every installed copy looks for exactly that name and a `v<version>` tag.
 
 ```sh

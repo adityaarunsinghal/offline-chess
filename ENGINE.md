@@ -43,33 +43,29 @@ node --test test/engine.browser.mjs
 
 ## Offline move review
 
-The archive reviewer runs in its own local worker while Stats or Game review is open. It verifies the legal moves with chess.js, normally compares them three half-moves ahead, and extends captures and check evasions. It gives possible Misses, borderline OK moves and positions that needed a shorter first search a second look. All legal choices must finish at the same depth before a deeper result can replace the first one. Both search passes count capture extensions toward their node limits. If even the shallowest extended pass exhausts its budget, the reviewer checks every legal move one half-move ahead, including immediate mates and draws.
+Stockfish.js 19.0.2 Lite runs locally in a single-threaded WebAssembly worker. The APK and offline web cache include the engine and its evaluation network. Gameplay still uses the four GarboChess opponents described above. [Corresponding source and build instructions](public/licenses/stockfish-SOURCE.txt)
 
-The first pass allows 5,000 nodes per candidate. A provisional Miss, an OK move that drops at least six points of estimated winning chance, or a shorter completed pass qualifies for one extra half-move, up to four. The deeper pass shares a 20,000-node budget across the legal choices and checks a 350 ms deadline during search. If either limit interrupts the comparison, the first complete rating and its continuations stand.
+The reviewer uses chess.js to check legal moves, immediate mates, draws and the reversible history leading to the position. Stockfish searches for a recommendation at depth 12. If the played move differs, it searches that move separately at the same depth. Each search gets a fresh 16 MiB hash table state. A rating uses completed evaluations with a legal continuation. Closing or hiding review can interrupt a pending search. Committed moves remain saved for the next visit. [Review implementation](public/engine/stockfish-review.js)
 
-A pawn is worth 800 units on the engine's internal scale, or 100 centipawns. Each score is converted to a winning chance in percent with the formula Lichess publishes for its [accuracy figures](https://lichess.org/page/accuracy): `50 + 50 × (2 / (1 + e^(−0.00368208 × centipawns)) − 1)`. Equal top scores count as Best. Below the top score, a loss of less than 3 percentage points of estimated winning chance counts as Great. A loss of 3 to under 10 points counts as OK. The reviewer compares unrounded values. Keeping the same forced-mate outcome at a different mate distance counts as Great. A move that gives up 10 points or more, a missed mate or an avoidable mate counts as a Miss. From a level position 10 points is about 110 centipawns. In a game that is already won or lost the same material changes the winning chance less, so a larger material loss can still count as Great or OK. The constant in the formula was fitted to Stockfish evaluations, which makes it an approximation for GarboChess scores. A forced move has its own label and is excluded from the percentage denominator. These are short-search estimates for studying your games. [Reviewer source](public/engine/quality.js)
+**Best** includes ties. The reviewer converts centipawn scores to estimated winning chance using `100 / (1 + exp(−0.00368208 × cp))`. An unrounded loss below three percentage points is **Great**, from three to under ten is **OK**, and ten or more is a **Miss**. Missing a forced mate or allowing an avoidable mate also earns a Miss. Preserving the same forced outcome at a different mate distance earns Great. A sole legal move is **Forced** and is excluded from the percentages. [Winning-chance conversion](https://lichess.org/page/accuracy)
 
-The earlier 1.8.3 reviewer was measured on 96 games between the app's bots, comprising 5,626 decisions. A search one half-move deeper gave the same label to 79% of the moves and kept 65% of the Misses. Desktop Stockfish 19 at 100,000 nodes per position agreed that 29% of the flagged Misses lost at least 10 points of winning chance. The reviewer caught 13% of the moves Stockfish judged that costly.
+**Show why** can replay up to six checked half-moves for the played move and the suggestion. The score sheet and PGN follow the recorded game. After upgrading from 1.12.0, Stats reviews retained move lists once with Stockfish. Games saved as summaries keep their earlier counts.
 
-For 1.9.0, the two versions were compared on 24 over-the-board games from The Week in Chess issue 1500, with six games in each of four rating bands from 1200 through 2400+. Twelve games were used to choose a search budget and twelve were held out. The desktop reference used Stockfish 19 with one thread, 16 MiB of hash and 100,000 nodes per position. Forced moves were excluded. [Source games](https://theweekinchess.com/zips/twic1500g.zip)
+### Human-game comparison
 
-The held-out games contained 919 decisions. Stockfish judged 46 of them to lose at least ten percentage points of estimated winning chance.
+The benchmark uses 24 over-the-board games from The Week in Chess issue 1500, with six games in each of four rating bands from 1200 through 2400+. Twelve games informed the depth choice. The other twelve supplied 919 held-out decisions with at least two legal options. Desktop Stockfish 19 at 100,000 nodes per position, one thread and 16 MiB of hash judged 46 of these decisions to lose at least ten points of estimated winning chance. [Source games](https://theweekinchess.com/zips/twic1500g.zip)
 
-| Version | Flagged Misses that Stockfish confirmed | Stockfish losses the app caught | False alarms |
-| --- | ---: | ---: | ---: |
-| 1.8.3 | 9 of 49 (18.4%) | 9 of 46 (19.6%) | 40 |
-| 1.9.0 | 10 of 45 (22.2%) | 10 of 46 (21.7%) | 35 |
+| Reviewer | Confirmed flags | Costly moves caught | False alarms | All four labels agreed |
+| --- | ---: | ---: | ---: | ---: |
+| GarboChess, 1.12.0 | 10/45 (22.2%) | 10/46 (21.7%) | 35 | 393/919 (42.8%) |
+| Stockfish 19 Lite, 2.0.0 | 24/31 (77.4%) | 24/46 (52.2%) | 7 | 647/919 (70.4%) |
 
-The new reviewer caught two losses the previous version missed and stopped flagging one confirmed loss. The differences are small across twelve games. A Miss remains a prompt to inspect a position, and many costly moves in 1.9.0 still received Good or Best.
+The new reviewer caught 16 costly moves the previous version missed and lost two it had caught. Twenty-two of the 46 still went unflagged. The reference and the new reviewer use the same engine family, and both have finite search budgets. These figures measure agreement on this sample.
 
-On 128 sampled moves in an Android 14 ARM64 emulator, the median time for a warmed review worker to return its result was 5.5 ms in 1.8.3 and 5.6 ms in 1.9.0. The 95th percentile rose from 15.6 to 36.1 ms. These measurements include worker messaging and exclude archive scheduling and rendering. The emulator used Android System WebView 113.0.5672.136 on an Apple M1 Pro host.
+On 128 matched moves in an Android 14 ARM64 emulator, warmed review time went from 6.8 to 60.6 ms at the median and from 44.2 to 144.1 ms at the 95th percentile. Over eight fresh worker starts, median time to the first grade went from 80 to 417 ms. The emulator used two virtual cores, 2 GiB of RAM and System WebView 113 on an Apple M1 Pro. The timings include worker dispatch and exclude archive scheduling and rendering.
 
-To repeat the accuracy comparison, download the source ZIP above and run this command from the repository root with Node, `unzip`, Stockfish 19 and the `v1.8.3` Git tag available. The optional third argument reuses a Stockfish reference produced by the same script.
+To reproduce the accuracy comparison, run this from the repository root with Node, `unzip`, desktop Stockfish 19 and Git tag `v1.12.0` available. An optional third argument supplies a matching saved desktop reference.
 
 ```sh
 node scripts/benchmark-human-review.mjs /path/to/twic1500g.zip .local/review-benchmark
 ```
-
-Selecting a Miss compares the archived move with the saved suggestion from the same position. The reviewer can save up to six half-moves per branch. **Show why** replays a continuation after checking each move against the board and the game's repetition history. A short explanation names a concrete capture, check or mating tactic when one is available. The score sheet and exported PGN follow the original game.
-
-Ratings are saved one player move at a time. Updating to 1.10.0 triggers one review of retained move lists under the split rating scale. Subsequent visits resume from the saved prefix. Games already stored as summaries keep their original Good counts. Their move lists are unavailable for assigning Great or OK individually.

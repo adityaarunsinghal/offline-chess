@@ -20,7 +20,12 @@ export const aboutDocuments = {
     intro: 'Offline Chess includes this work by other people. Each part keeps its own license.',
     parts: [
       { heading: 'chess.js', note: 'Rules and legal moves', file: 'licenses/chess.js-BSD-2-Clause.txt' },
-      { heading: 'GarboChess-JS', note: 'Bot play and move review', file: 'engine/garbochess-LICENSE.txt' },
+      { heading: 'GarboChess-JS', note: 'Offline opponents', file: 'engine/garbochess-LICENSE.txt' },
+      { heading: 'Stockfish.js 19 Lite', note: 'Move review, source and build instructions', file: 'licenses/stockfish-SOURCE.txt' },
+      { heading: 'Stockfish license', file: 'licenses/stockfish-GPL-3.0.txt' },
+      { heading: 'Stockfish network weights', file: 'licenses/stockfish-network-CC0.txt' },
+      { heading: 'Stockfish compiler runtime', file: 'licenses/stockfish-toolchain-LICENSES.txt' },
+      { heading: 'idb', note: 'Local game and review storage', file: 'licenses/idb-ISC.txt' },
       { heading: 'Chess pieces', note: 'Carved wood and classic piece sets', file: 'pieces/LICENSE.txt' },
       { heading: 'Barlow Condensed', note: 'Heading typeface', file: 'fonts/Barlow-Condensed-LICENSE.txt' },
       { heading: 'DM Sans', note: 'Text typeface', file: 'fonts/DM-Sans-LICENSE.txt' },

@@ -13,7 +13,9 @@ test('Settings shows the version, privacy terms, license and source, and opens e
   const { version } = JSON.parse(await read('package.json'));
   const privacy = await read('PRIVACY.md');
   const license = await read('LICENSE');
-  const notices = await Promise.all(['licenses/chess.js-BSD-2-Clause.txt', 'engine/garbochess-LICENSE.txt', 'pieces/LICENSE.txt',
+  const notices = await Promise.all(['licenses/chess.js-BSD-2-Clause.txt', 'engine/garbochess-LICENSE.txt',
+    'licenses/stockfish-SOURCE.txt', 'licenses/stockfish-GPL-3.0.txt', 'licenses/stockfish-network-CC0.txt',
+    'licenses/stockfish-toolchain-LICENSES.txt', 'licenses/idb-ISC.txt', 'pieces/LICENSE.txt',
     'fonts/Barlow-Condensed-LICENSE.txt', 'fonts/DM-Sans-LICENSE.txt'].map(file => read('public/' + file)));
 
   const server = await preview({ logLevel: 'error', preview: { host: '127.0.0.1', port: 0 } });
@@ -108,7 +110,8 @@ test('Settings shows the version, privacy terms, license and source, and opens e
     await backToSettings();
 
     text = await openText('Third-party notices');
-    assert.deepEqual(await text.getByRole('heading').allTextContents(), ['chess.js', 'GarboChess-JS', 'Chess pieces', 'Barlow Condensed', 'DM Sans']);
+    assert.deepEqual(await text.getByRole('heading').allTextContents(), ['chess.js', 'GarboChess-JS', 'Stockfish.js 19 Lite',
+      'Stockfish license', 'Stockfish network weights', 'Stockfish compiler runtime', 'idb', 'Chess pieces', 'Barlow Condensed', 'DM Sans']);
     assert.deepEqual((await text.locator('pre').allTextContents()).map(squash), notices.map(squash));
     // The long dialog still shows its title and close control after scrolling to the end.
     assert.equal(await dialog.evaluate(node => {

@@ -1,0 +1,54 @@
+Stockfish 19 Lite WASM
+
+Offline Chess uses the unmodified single-threaded lite engine from Stockfish.js
+19.0.2 for Strong Review. The Stockfish developers wrote the original engine.
+Nathan Rugg and Chess.com maintain the WebAssembly port. The engine is
+distributed under the GNU General Public License, version 3. The license is
+stockfish-GPL-3.0.txt in the app and Copying.txt in the source archive.
+stockfish-toolchain-LICENSES.txt contains notices covering the compiler runtime.
+
+The complete corresponding engine source, build scripts and neural-network
+weights are available with the Offline Chess release.
+https://github.com/adityaarunsinghal/offline-chess/releases/download/v2.0.0/stockfish-19.0.2-lite-source.tar.gz
+
+The upstream engine source revision is 6ab3d63f7fe06d609b113f1caff2eac039542843.
+https://github.com/nmrugg/stockfish.js/tree/6ab3d63f7fe06d609b113f1caff2eac039542843
+
+The bundled launcher and WebAssembly module come from the upstream release.
+https://github.com/nmrugg/stockfish.js/releases/tag/v19.0.2
+
+SHA-256
+2ecba87750dc4dbd47085c1975610980f0cedba87ebab2e47a91f43ba5c3404c  stockfish-19-lite-single.js
+ee4f115bdb2d32cadf96cada104a05b5ec257d7ad6f57582190b49bc71f096de  stockfish-19-lite-single.wasm
+61e7af4bb97d51eeeb25d322916f86513b5cd3a827ce189c98c6e31946f99e5b  nn-61e7af4bb97d.nnue
+
+Chris Bao (sscg13) contributed the lite NNUE network under CC0. Its weights
+are embedded in the WebAssembly module. See stockfish-network-CC0.txt.
+https://tests.stockfishchess.org/api/nn/nn-61e7af4bb97d.nnue
+https://github.com/official-stockfish/fishtest/blob/1184cfc63d2e82ce3909561481ce99996395dd1f/server/fishtest/templates/nn_upload.html.j2
+
+Building the engine
+
+Extract the source archive. From its top-level directory, install the pinned
+JavaScript minifier and run the upstream build with Emscripten 6.0.9, GNU make
+and Node.js on your PATH.
+
+    npm ci --ignore-scripts --no-audit --no-fund
+    node build.js --lite --single-threaded --no-split --strict-em-check --force
+
+Alternatively, after npm ci, the following command runs the same compile in
+the pinned Emscripten image with networking disabled.
+
+    docker run --rm --network none -v "$PWD:/src" -w /src \
+      emscripten/emsdk:6.0.9@sha256:96617f27fe16421588241def73908fd348a7f9d260440ed0d00b36dcf7a063cc \
+      node build.js --lite --single-threaded --no-split --strict-em-check --force
+
+Upstream writes the current year into the launcher's copyright header. To
+compare an unmodified rebuild in a later year, set the year in that header
+to 2026 before checking the launcher hash.
+
+The build reads src/nn-61e7af4bb97d.nnue and writes the launcher and module
+to src/. To run a custom build in Offline Chess, replace both matching files
+in public/engine/stockfish/, then follow the application's build instructions.
+https://github.com/adityaarunsinghal/offline-chess/blob/v2.0.0/ANDROID.md
+https://github.com/emscripten-core/emsdk/releases/tag/6.0.9
