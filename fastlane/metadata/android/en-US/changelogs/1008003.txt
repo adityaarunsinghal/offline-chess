@@ -1,0 +1,1 @@
+When you reach the last missed move in Game review, the button now says “First miss”. Tap it to return to your first missed move.

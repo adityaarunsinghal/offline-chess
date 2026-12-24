@@ -351,6 +351,11 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
     // After the last miss, start again from the first one.
     if (missPlies.length) seek(missPlies.find(ply => ply > current) ?? missPlies[0], true);
   });
+  function updateMissLabel() {
+    const wraps = missPlies.length > 0 && current >= missPlies[missPlies.length - 1];
+    const label = wraps ? 'First miss' : 'Next miss';
+    if (nextMiss.textContent !== label) nextMiss.textContent = label;
+  }
   function updateRatings() {
     missPlies = [];
     for (const { index, step, mark, capture } of ratedMoves) {
@@ -362,6 +367,7 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
       mark.textContent = ratingLabels[rating];
       step.setAttribute('aria-describedby', (capture ? capture.id + ' ' : '') + ratingIds + rating);
     }
+    updateMissLabel();
     setDisabledStates([nextMiss], [!missPlies.length], board);
   }
 
@@ -489,6 +495,7 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
     stopBoardMotion(board);
     moveButtons[current - 1]?.removeAttribute('aria-current');
     current = ply;
+    updateMissLabel();
     const move = moves[ply - 1];
     updateSelectedQuality();
     showPosition(move);

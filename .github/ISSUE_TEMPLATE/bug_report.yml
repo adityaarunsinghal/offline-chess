@@ -24,7 +24,7 @@ body:
     attributes:
       label: App version
       description: Long-press the app icon, choose App info, and scroll to the bottom.
-      placeholder: "1.8.2"
+      placeholder: "1.8.3"
     validations:
       required: true
   - type: dropdown

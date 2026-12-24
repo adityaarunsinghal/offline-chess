@@ -99,6 +99,7 @@ test('the Review score sheet marks each of your moves as its rating arrives and 
   const marks = page.locator('.pc-move-rating');
   const caption = page.locator('.pc-replay-caption strong');
   const nextMiss = action('Next miss');
+  const firstMiss = action('First miss');
   await page.evaluate(() => window.openReview('w'));
 
   // Nine moves by White, none analyzed yet. Black's nine moves carry no rating.
@@ -148,7 +149,7 @@ test('the Review score sheet marks each of your moves as its rating arrives and 
   assert.deepEqual(drawn, { Best: 'solid outline', Good: 'plain', Miss: 'filled', Forced: 'plain', '···': 'dashed outline' });
 
   // Next miss walks the misses after the current move, then starts again from the first.
-  assert.equal(await nextMiss.isDisabled(), false);
+  assert.equal(await firstMiss.isEnabled(), true);
   await action('Start').click();
   await nextMiss.click();
   assert.equal(await caption.textContent(), '3. Bc4');
@@ -159,14 +160,18 @@ test('the Review score sheet marks each of your moves as its rating arrives and 
   assert.equal(await focused(page), 'Next miss');
   await page.keyboard.press('Enter');
   assert.equal(await caption.textContent(), '5. exd5');
+  assert.equal(await focused(page), 'First miss');
   await page.keyboard.press('Enter');
   assert.equal(await caption.textContent(), '3. Bc4');
-  // A miss found later joins the round, and the selected move stays inside the list.
-  await page.evaluate(() => window.rate([null, null, null, null, null, null, null, null, 'miss']));
-  assert.equal(await caption.textContent(), '3. Bc4');
+  // A later rating changes the destination while focus stays on the same button.
   await nextMiss.click();
+  assert.equal(await focused(page), 'First miss');
+  await page.evaluate(() => window.rate([null, null, null, null, null, null, null, null, 'miss']));
+  assert.equal(await caption.textContent(), '5. exd5');
+  assert.equal(await focused(page), 'Next miss');
   await nextMiss.click();
   assert.equal(await caption.textContent(), '9. O-O');
+  assert.equal(await focused(page), 'First miss');
   assert.equal(await page.locator('[aria-current="step"] .pc-move-rating').textContent(), 'Miss');
   assert.equal(await page.evaluate(() => {
     const list = document.querySelector('.pc-notation').getBoundingClientRect();
@@ -192,6 +197,7 @@ test('the Review score sheet marks each of your moves as its rating arrives and 
   assert.equal(await page.locator('.pc-move-choice[aria-label^="White"] .pc-move-rating').count(), 0);
   await nextMiss.click();
   assert.equal(await caption.textContent(), '1… e5');
+  assert.equal(await firstMiss.isEnabled(), true);
   const preview = page.getByRole('button', { name: /^Suggested move\b.*c5/ });
   await preview.click();
   const previewLabel = await page.locator('.pc-replay-board').getAttribute('aria-label');
@@ -209,6 +215,7 @@ test('the Review score sheet marks each of your moves as its rating arrives and 
   assert.equal(await page.locator('.pc-move-choice').count(), 1);
   assert.equal(await page.locator('.pc-move-rating').count(), 0);
   assert.equal(await nextMiss.count(), 0);
+  assert.equal(await firstMiss.count(), 0);
   assert.deepEqual(errors, []);
 });
 
@@ -246,7 +253,7 @@ test('Miss comparisons replay the selected move, hold its ending, and respect pa
   assert.deepEqual(slides.map(slide => slide.to), ['e5', 'e5']);
   assert.ok(slides[1].start - slides[0].end >= 990, JSON.stringify(slides));
   assert.equal(await page.evaluate(() => window.square.isConnected && window.captionChanges === 0), true);
-  assert.equal(await focused(page), 'Next miss');
+  assert.equal(await focused(page), 'First miss');
 
   await engine.click();
   await page.evaluate(() => window.rate([null, 'good']));
@@ -286,7 +293,7 @@ test('Miss comparisons replay the selected move, hold its ending, and respect pa
 
   // Disabled motion keeps the selected branch available as a still position.
   await page.evaluate(() => localStorage.setItem('pocket-chess-move-animation-speed', '0'));
-  await action('Next miss').click();
+  await action('First miss').click();
   assert.equal(await pause.isVisible(), false);
   await engine.click();
   assert.equal(await board.locator('[data-square="c5"] img').count(), 1);
