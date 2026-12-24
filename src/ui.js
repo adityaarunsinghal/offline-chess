@@ -612,7 +612,10 @@ function newGameDialog() {
   if (!store) return;
   const { level: chosen, side: color } = newGameChoices(store.state.active ?? store.state.games.at(-1));
   const options = opponent.options.map(([value, label]) => `<option value="${value}" ${value === chosen.id ? 'selected' : ''}>${label}</option>`).join('');
-  const colors = playAs.options.map(([value, label]) => `<label><input type="radio" name="side" value="${value}" ${value === color ? 'checked' : ''}>${value === 'random' ? '' : '<span aria-hidden="true" class="stone ' + (value === 'b' ? 'black' : '') + '"></span>'}${label}</label>`).join('');
+  const colors = playAs.options.map(([value, label]) => {
+    const stone = value === 'random' ? '' : '<span aria-hidden="true" class="stone ' + (value === 'b' ? 'black' : '') + '"></span>';
+    return `<label><input type="radio" name="side" value="${value}" ${value === color ? 'checked' : ''}><span>${stone}${label}</span></label>`;
+  }).join('');
   openDialog('New game', 'new-game', `<form id="new-game-form">
     <label class="field-label" for="level">Opponent · estimated rating</label><select id="level">${options}</select>
     <p id="level-note" class="field-note">${chosen.description}</p>

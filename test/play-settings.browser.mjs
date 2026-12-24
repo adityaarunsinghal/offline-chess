@@ -161,6 +161,24 @@ test('board and new game choices survive a relaunch, a backup import and two Ran
   assert.equal(await page.locator('#level').inputValue(), 'club');
   assert.equal(await selectedSide(), 'b');
   await page.locator('#level').selectOption('expert');
+  // Chromium 100–104 drops :has() selectors. Native radio state must still paint the tile.
+  await page.evaluate(() => {
+    for (const sheet of document.styleSheets) {
+      for (let i = sheet.cssRules.length - 1; i >= 0; i--) {
+        if (sheet.cssRules[i].selectorText?.includes(':has(')) sheet.deleteRule(i);
+      }
+    }
+  });
+  await page.locator('#level').focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await selectedSide(), 'random');
+  const sides = await page.locator('.side-picker input').evaluateAll(inputs => inputs.map(input => {
+    const tile = getComputedStyle(input.nextElementSibling);
+    return [input.value, tile.boxShadow !== 'none', tile.outlineStyle === 'solid'];
+  }));
+  assert.deepEqual(sides, [['w', false, false], ['b', false, false], ['random', true, true]]);
+  await page.getByLabel('White', { exact: true }).check();
   await page.getByLabel('Random', { exact: true }).check();
   await close();
 

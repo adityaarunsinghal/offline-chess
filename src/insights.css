@@ -150,6 +150,7 @@
   display: grid;
   grid-template-columns: repeat(8, minmax(0, 1fr));
   grid-template-rows: repeat(8, minmax(0, 1fr));
+  width: min(100%, max(160px, 55vh));
   width: min(100%, max(160px, 55dvh));
   aspect-ratio: 1;
   margin-inline: auto;
@@ -422,7 +423,11 @@
     align-items: start;
   }
   .pc-replay .pc-replay-intro { grid-area: intro; margin: 0; }
-  .pc-replay-board { grid-area: board; width: min(100%, max(160px, calc(100dvh - 138px))); }
+  .pc-replay-board {
+    grid-area: board;
+    width: min(100%, max(160px, calc(100vh - 138px)));
+    width: min(100%, max(160px, calc(100dvh - 138px)));
+  }
   .pc-replay-caption { grid-area: caption; margin: 0; }
   .pc-replay-controls { grid-area: controls; }
   .pc-review-bar { grid-area: selected; margin: 0; }
@@ -430,12 +435,15 @@
   .pc-replay-footer { grid-area: footer; margin: 0; }
 }
 @media (min-width: 530px) and (max-height: 535px) {
-  .pc-notation { max-height: clamp(50px, calc(100dvh - 252px), 132px); }
+  .pc-notation {
+    max-height: clamp(50px, calc(100vh - 252px), 132px);
+    max-height: clamp(50px, calc(100dvh - 252px), 132px);
+  }
 }
 @media (min-width: 700px) and (min-height: 536px) {
   /* With room to spare, the score sheet runs down the right column beside the board and
      the summary. The higher specificity replaces the stacked areas set in quality.css. */
-  .pc-insights.pc-replay:has(.pc-replay-quality) {
+  .pc-insights.pc-replay.pc-replay-with-quality {
     grid-template-areas: "intro intro" "board caption" "board selected" "board controls" "board notation" "quality notation" "quality footer";
     grid-template-rows: auto auto auto auto minmax(0, 1fr) auto auto;
   }
@@ -445,6 +453,7 @@
     contain: size;
     align-self: stretch;
     min-height: 169px;
+    max-height: max(169px, calc(min(91vh, 830px) - 270px));
     max-height: max(169px, calc(min(91dvh, 830px) - 270px));
   }
 }

@@ -637,6 +637,7 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
   else root.append(element('p', 'pc-insights-note', 'This game ended before the first move.'));
   let updateSummary;
   if (quality) {
+    root.classList.add('pc-replay-with-quality');
     const summary = element('section', 'pc-replay-quality');
     root.append(summary);
     updateSummary = renderQualitySummary(summary, quality, record);

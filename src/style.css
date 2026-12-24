@@ -244,13 +244,17 @@ main {
 .loading { padding: 2rem; text-align: center; }
 
 .play {
-  --table-width: min(100%, max(340px, calc(100svh - 240px)));
+  --board-viewport-height: 100vh;
+  --table-width: min(100%, max(340px, calc(var(--board-viewport-height) - 240px)));
   display: grid;
   grid-template-areas: 'table status' 'table actions' 'table scores';
   grid-template-columns: minmax(0, 1.35fr) minmax(260px, .8fr);
   grid-template-rows: auto auto 1fr;
   gap: 20px clamp(24px, 4vw, 60px);
   align-items: start;
+}
+@supports (height: 100svh) {
+  .play { --board-viewport-height: 100svh; }
 }
 .table {
   grid-area: table;
@@ -460,6 +464,7 @@ main {
 }
 dialog {
   width: min(94vw, 450px);
+  max-height: min(91vh, 830px);
   max-height: min(91dvh, 830px);
   padding: 0;
   border: 1px solid var(--dialog-line);
@@ -509,8 +514,8 @@ select {
 .field-note { color: var(--muted); margin: 8px 0 17px; font-size: .87rem; }
 fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .side-picker { display: flex; gap: 4px; }
-.side-picker label {
-  position: relative;
+.side-picker label { position: relative; display: flex; flex: 1; cursor: pointer; }
+.side-picker label > span {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -520,12 +525,11 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
   border: 1px solid var(--control-line);
   border-radius: 2px;
   padding: 8px 4px;
-  cursor: pointer;
   font-size: .87rem;
 }
-.side-picker input { position: absolute; width: 1px; height: 1px; opacity: 0; }
-.side-picker label:has(input:checked) { border-color: var(--cobalt); box-shadow: inset 0 0 0 1px var(--cobalt); background: var(--blue-wash); color: var(--cobalt-dark); font-weight: 700; }
-.side-picker label:has(input:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; }
+.side-picker input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.side-picker input:checked + span { border-color: var(--cobalt); box-shadow: inset 0 0 0 1px var(--cobalt); background: var(--blue-wash); color: var(--cobalt-dark); font-weight: 700; }
+.side-picker input:focus-visible + span { outline: 3px solid var(--focus); outline-offset: 2px; }
 .option-list { display: grid; gap: 7px; }
 .option-list .button { justify-content: flex-start; }
 .option-list .danger-link, .dialog-error { color: var(--danger-ink); }
@@ -584,6 +588,7 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
   .play {
     grid-template: 'status' auto 'table' auto 'actions' auto 'scores' auto / minmax(0, 1fr);
     gap: 12px;
+    max-width: min(555px, max(315px, 67vh));
     max-width: min(555px, max(315px, 67svh));
     margin-inline: auto;
   }
@@ -699,7 +704,7 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
     margin-inline: auto;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 8px clamp(16px, 3vw, 37px);
-    --table-width: min(100%, max(182px, calc(100svh - 120px)));
+    --table-width: min(100%, max(182px, calc(var(--board-viewport-height) - 120px)));
   }
   .table { justify-self: center; }
   .seat { min-height: 30px; padding: 2px 8px 2px 4px; gap: 6px; }
@@ -717,7 +722,7 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
   .move-scroll { max-height: 22vh; }
   .move-head > * { padding-block: 4px; }
   .empty-moves { padding: 7px 10px; }
-  dialog { max-height: 95dvh; }
+  dialog { max-height: 95vh; max-height: 95dvh; }
   .dialog-head { padding: 3px 8px 3px 16px; }
   .dialog-head h2 { font-size: 1.65rem; }
   #dialog-body { padding: 12px 16px; }
@@ -729,7 +734,7 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
   .play {
     --seat-column: 116px;
     --table-width: min(
-      calc(100svh - 54px - env(safe-area-inset-top, 0px) - max(6px, env(safe-area-inset-bottom)) + var(--seat-column)),
+      calc(var(--board-viewport-height) - 54px - env(safe-area-inset-top, 0px) - max(6px, env(safe-area-inset-bottom)) + var(--seat-column)),
       calc(100vw - 272px - max(14px, env(safe-area-inset-left)) - max(14px, env(safe-area-inset-right))));
     grid-template-columns: auto minmax(0, 1fr);
   }
