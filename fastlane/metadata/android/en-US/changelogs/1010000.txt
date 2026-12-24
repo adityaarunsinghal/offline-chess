@@ -1,0 +1,1 @@
+Game review now splits Good moves into Great and OK. Compared with the best move, a Great move gives up less than 3 percentage points of estimated winning chance. An OK move gives up 3 to under 10. Older games saved only as summaries keep their original Good counts.

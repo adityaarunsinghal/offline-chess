@@ -22,7 +22,8 @@ Open the downloaded APK and tap **Install**. If Android asks, allow installation
 - Choose **Classic silhouettes**, **Carved wood**, or **Art Deco** under **Game options → Piece set**. Your choice carries over to game review and future games.
 - When a game ends, **Play time** shows how long the unfinished board was open in the foreground. Locking the screen, leaving the app, or switching to Stats pauses the clock. Tap **Play again** for another game with the same choices, **Game setup** to change them, or **Review game** to step through the moves.
 - **Stats** shows five games per history page. In **Game review**, tap **Next miss** and compare **Your move** with **Suggested move**. When a continuation is available, **Show why** lets you watch it or step through it. **First miss** takes you back to the beginning of the misses.
-- The first time you open Stats after updating to 1.9.0, it rates your saved move lists with the new method. It saves each result and resumes where it left off. Games saved as summaries keep their original counts.
+- Move review rates your choices **Best**, **Great**, **OK**, or **Miss**. Below the best score, losing less than 3 percentage points of estimated winning chance is **Great**. Losing 3 to under 10 is **OK**. A move with only one legal option is **Forced**.
+- When you first open Stats after updating to 1.10.0, it rerates your saved move lists once and resumes where it left off. Older games saved only as summaries keep their original **Good** counts.
 - In **Trends**, switch the x-axis between **Date** and **Game number**. Game number lets you compare games played on the same day. Choose the last 10, last 30, or all games. The app remembers your axis, range, statistic and filters.
 
 ## Keep your games
@@ -31,7 +32,7 @@ By default, the newest 50 finished games keep all their moves for replay and PGN
 
 Before switching phones, uninstalling, or clearing app storage, use **Stats → Export backup**. Restore the file with **Stats → Import backup**. The file carries your current game and history. Preferences stay on each device. If you still use **Pocket Chess** (1.0–1.2), the same export and import steps bring its games into Offline Chess.
 
-Backups that include foreground play time require Offline Chess 1.8.1 or later to restore. Older finished games keep their recorded elapsed times. For a game already in progress when you upgrade, **since update** marks the portion measured by the new clock. If the app is force-stopped during play, the last few seconds since its checkpoint may be missing.
+Backups with Great and OK counts in game summaries require Offline Chess 1.10.0 or later to restore. Backups that include foreground play time require at least 1.8.1. Older finished games keep their recorded elapsed times. For a game already in progress when you upgrade, **since update** marks the portion measured by the new clock. If the app is force-stopped during play, the last few seconds since its checkpoint may be missing.
 
 ## Build from source
 
