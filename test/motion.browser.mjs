@@ -125,10 +125,18 @@ test('forward and backward replay handle castling, captures, en passant and the 
     buffer: Buffer.from(JSON.stringify({ format: 'pocket-chess', version: 1, active, games })),
   });
   await page.getByRole('dialog').getByRole('button', { name: 'Import backup' }).tap();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  async function openReview(index) {
+    const action = page.locator('[data-review="' + index + '"]');
+    if (!await action.count()) {
+      await page.getByRole('button', { name: index === 0 ? 'Older' : 'Newer', exact: true }).tap();
+    }
+    await action.tap();
+  }
   const board = page.locator('.pc-replay-board');
   const expected = [['e1g1', 'h1f1'], ['a8d8', 'e8c8'], ['e5d6'], ['b7a8']];
   for (const [i, line] of lines.entries()) {
-    await page.locator('[data-review="' + i + '"]').tap();
+    await openReview(i);
     assert.deepEqual(await paths(board), []);
     // A direct jump replays a known miss. Read the rating at the time of the click,
     // since the review worker may still be grading this row in the background.
@@ -183,7 +191,7 @@ test('forward and backward replay handle castling, captures, en passant and the 
   assert.match(await knight.getAttribute('src'), /wn\.svg$/);
 
   await page.locator('#stats-tab').tap();
-  await page.locator('[data-review="0"]').tap();
+  await openReview(0);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.evaluate(() => localStorage.setItem('pocket-chess-move-animation-speed', 'system'));
   await page.getByRole('button', { name: 'Next', exact: true }).tap();
