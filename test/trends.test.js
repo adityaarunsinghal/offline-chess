@@ -42,6 +42,32 @@ test('game metrics honor local midnights and intersect opponent, side, opening a
   assert.equal(buildTrend(games, { ...opts, metric: 'wins' }).buckets[0].value, 0);
 });
 
+test('opponent colors identify the games in a plotted interval without changing its value', () => {
+  const games = [
+    game(at(13), 'loss'), game(at(20, 9), 'win'),
+    game(at(20, 10), 'draw', 'w', undefined, expert), game(at(20, 11), 'loss', 'b'),
+  ];
+  const options = { days: 7, now: at(20), metric: 'winRate' };
+  const clubOnly = { id: 'club', name: 'Club', games: 1 };
+  const expertOnly = { id: 'expert', name: 'Expert', games: 1 };
+  const all = buildTrend(games, options).buckets;
+  assert.deepEqual(all.at(-1).opponents, [{ ...clubOnly, games: 2 }, expertOnly]);
+  assert.deepEqual(all[0].opponents, []);
+  const white = buildTrend(games, { ...options, filters: { color: 'w' } }).buckets.at(-1);
+  assert.deepEqual(white.opponents, [clubOnly, expertOnly]);
+  assert.equal(white.value, 50);
+  assert.deepEqual(buildTrend(games, { ...options, filters: { opponent: 'expert' } }).buckets.at(-1).opponents, []);
+  const off = buildTrend(games, { ...options, showOpponentColors: false }).buckets;
+  assert.deepEqual(off, all.map(bucket => ({ ...bucket, opponents: [] })));
+
+  const ratings = buildTrend(games, { ...options, metric: 'rating', filters: { opponent: 'expert' } }).buckets;
+  assert.ok(ratings[0].value !== null);
+  assert.deepEqual(ratings[0].opponents, []); // A carried rating has no game in this interval.
+  assert.deepEqual(ratings.at(-1).opponents, all.at(-1).opponents);
+  const perGame = buildTrend(games, { ...options, axis: 'game' }).buckets;
+  assert.deepEqual(perGame.map(bucket => bucket.opponents), [[clubOnly], [clubOnly], [expertOnly], [clubOnly]]);
+});
+
 test('partial move analysis and forced decisions retain distinct counts, denominators and unknown days', () => {
   const games = [game(at(15)), game(at(16)), game(at(17)), game(at(18), 'loss', 'w', [])];
   const summaries = new Map([

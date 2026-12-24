@@ -1,8 +1,13 @@
+/* Leave the sticky title (up to 68px high) and the focus outline clear when tabbing. */
+dialog[data-kind="trends"] { scroll-padding-block-start: 72px; }
+
 .pc-trends {
   --trend-blue: var(--mark);
+  --trend-color-lightness: 34%;
   display: grid;
   gap: .75rem;
 }
+:root[data-theme="dark"] .pc-trends { --trend-color-lightness: 72%; }
 .pc-trend-settings {
   display: grid;
   gap: .7rem;
@@ -47,7 +52,24 @@
   line-height: 1.25;
   font-size: .94rem;
 }
-.pc-trend-scope { margin: .15rem 0 0; font-weight: 550; }
+.pc-trend-scope-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 .75rem;
+}
+.pc-trend-scope { margin: 0; font-weight: 550; }
+.pc-trend-color-setting {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  min-height: 44px;
+  color: var(--ink);
+  font-size: .8rem;
+  cursor: pointer;
+}
+.pc-trend-color-setting input { width: 16px; height: 16px; margin: 0; accent-color: var(--cobalt); }
 .pc-trend-chart {
   min-width: 0;
   padding: .6rem .75rem 0;
@@ -93,17 +115,20 @@
   overflow: visible;
   pointer-events: none;
 }
-.pc-trend-plot rect { fill: currentColor; opacity: .82; }
-.pc-trend-plot path { fill: none; stroke: currentColor; stroke-width: 2px; stroke-linejoin: round; }
+.pc-trend-plot rect { fill: currentColor; }
+.pc-trend-plot line { stroke: currentColor; stroke-width: 2px; }
 .pc-trend-dot {
-  width: 4px;
-  height: 4px;
+  display: flex;
+  width: 5px;
+  height: 5px;
   position: absolute;
   border-radius: 50%;
-  background: currentColor;
+  overflow: hidden;
   transform: translate(-50%, -50%);
   pointer-events: none;
 }
+.pc-trend-dot > span { flex: 1; }
+.pc-trend-mixed { width: 10px; height: 6px; border-radius: 2px; }
 .pc-trend-cursor {
   position: absolute;
   inset-block: 0;
@@ -111,6 +136,20 @@
   transform: translateX(-50%);
   pointer-events: none;
 }
+.pc-trend-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .2rem .8rem;
+  max-height: 5rem;
+  overflow: auto;
+  padding: 0;
+  margin: 0 0 .55rem;
+  color: var(--ink);
+  font-size: .78rem;
+  list-style: none;
+}
+.pc-trend-key li { display: flex; align-items: baseline; gap: .33rem; max-width: 100%; overflow-wrap: anywhere; }
+.pc-trend-swatch { flex: 0 0 9px; height: 9px; border-radius: 2px; }
 .pc-trend-readout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
@@ -125,7 +164,7 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.pc-trend-date, .pc-trend-reading-note {
+.pc-trend-date, .pc-trend-reading-note, .pc-trend-opponents {
   color: var(--muted);
   font-size: .74rem;
 }
@@ -189,7 +228,7 @@
     align-items: start;
   }
   .pc-trend-settings { grid-area: settings; grid-template-columns: minmax(0, 1fr); gap: .45rem; }
-  .pc-trend-scope { grid-area: scope; margin-top: 0; }
+  .pc-trend-scope-row { grid-area: scope; }
   .pc-trend-chart { grid-area: chart; }
   .pc-trend-definition { grid-area: definition; }
   .pc-trend-filters { grid-area: filters; }

@@ -73,6 +73,23 @@ test('Trends opens from Stats, exposes dates, and fits archived names and contro
   await page.touchscreen.tap(plotRect.x + 3, plotRect.y + 4);
   assert.equal(await plot.getAttribute('aria-valuenow'), '1');
   await page.getByText('Game filters', { exact: true }).tap();
+  // Scroll the checkbox behind the sticky title, then reach it backwards from the plot.
+  await plot.focus();
+  const colors = page.getByRole('checkbox', { name: 'Show opponent colors' });
+  await colors.evaluate(input => {
+    const dialog = input.closest('dialog');
+    const header = dialog.querySelector('.dialog-head').getBoundingClientRect();
+    dialog.scrollTop += input.getBoundingClientRect().top - header.top - header.height / 2;
+  });
+  const checkboxVisible = () => colors.evaluate(input => {
+    const box = input.getBoundingClientRect();
+    const title = input.closest('dialog').querySelector('.dialog-head').getBoundingClientRect();
+    return box.top >= title.bottom && document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === input;
+  });
+  assert.equal(await checkboxVisible(), false);
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await colors.evaluate(input => input === document.activeElement), true);
+  assert.equal(await checkboxVisible(), true);
   const filter = name => page.getByLabel(name, { exact: true });
   await filter('Your color').selectOption('b');
   await filter('Opening').selectOption('e2e4 c7c5');
@@ -86,7 +103,7 @@ test('Trends opens from Stats, exposes dates, and fits archived names and contro
   assert.equal(await statistic.inputValue(), 'scoreRate');
   assert.equal(await page.getByRole('button', { name: 'All time' }).getAttribute('aria-pressed'), 'true');
   assert.equal(await page.locator('.pc-trend-scope').textContent(), 'Daily · 1 game');
-  await page.locator('.pc-trend-toggle').tap();
+  assert.equal(await page.locator('.pc-trend-filters').evaluate(node => node.open), true);
   assert.equal(await filter('Your color').inputValue(), 'b');
   assert.equal(await filter('Opening').inputValue(), 'e2e4 c7c5');
   assert.equal(await filter('Opponent').inputValue(), level.id);
@@ -159,14 +176,20 @@ test('game numbers distinguish same-day games, preserve filtered positions, and 
   const label = page.locator('.pc-trend-date');
   const value = page.locator('.pc-trend-value');
   const endpoints = () => page.locator('.pc-trend-dates span').allTextContents();
+  const colorToggle = page.getByRole('checkbox', { name: 'Show opponent colors' });
+  const key = page.getByRole('list', { name: 'Opponent colors' });
+  const statistic = page.getByLabel('Statistic', { exact: true });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
 
   // All 61 resignations occur on one date. Only games 1, 7 and 60 were played as Black.
   const noon = new Date(2025, 5, 4, 12).getTime();
+  const beginner = { id: 'beginner', name: 'Beginner', rating: 450 };
+  const club = { id: 'club', name: 'Club', rating: 1250 };
+  const expert = { id: 'expert', name: 'Expert', rating: 1700 };
   const games = Array.from({ length: 61 }, (_, index) => ({
     id: 'game-' + (index + 1), startedAt: noon + index * 1000, endedAt: noon + index * 1000,
-    level: { id: 'beginner', name: 'Beginner', rating: 450 }, moves: [],
+    level: index === 0 ? beginner : index % 2 ? club : expert, moves: [],
     playerColor: [1, 7, 60].includes(index + 1) ? 'b' : 'w', result: 'loss', reason: 'resignation',
   }));
   async function importGames(count) {
@@ -193,6 +216,13 @@ test('game numbers distinguish same-day games, preserve filtered positions, and 
   await page.getByLabel('Statistic', { exact: true }).selectOption('games');
   assert.equal(await plot.getAttribute('aria-valuemax'), '1');
   assert.equal(await value.textContent(), '60 games');
+  assert.equal(await colorToggle.isChecked(), true);
+  const colors = await key.locator('li').evaluateAll(items => Object.fromEntries(
+    items.map(item => [item.textContent, getComputedStyle(item.firstChild).backgroundColor])));
+  assert.equal(new Set(Object.values(colors)).size, 3);
+  assert.deepEqual(await plot.locator('rect').evaluateAll(bars => bars.map(bar => getComputedStyle(bar).fill)),
+    [colors.Beginner, colors.Club, colors.Expert]);
+  assert.match(await plot.getAttribute('aria-valuetext'), /Beginner \(1 game\).*Club \(30 games\).*Expert \(29 games\)/);
   await button('7 days').click();
 
   await button('Game number').click();
@@ -210,9 +240,37 @@ test('game numbers distinguish same-day games, preserve filtered positions, and 
   assert.match(await plot.getAttribute('aria-valuetext'), /^Game 1, 1 game,/);
   await plot.press('ArrowRight');
   assert.equal(await label.textContent(), 'Game 2');
+  await statistic.selectOption('rating');
+  assert.match(await plot.getAttribute('aria-valuetext'), /vs Club/);
+  assert.deepEqual(await plot.locator('line').evaluateAll(strokes => strokes.slice(0, 2).map(node => getComputedStyle(node).stroke)),
+    [colors.Club, colors.Expert]);
+  const recordedRating = await value.textContent();
+  await colorToggle.uncheck();
+  assert.equal(await label.textContent(), 'Game 2');
+  assert.equal(await value.textContent(), recordedRating);
+  assert.equal(await key.count(), 0);
+  assert.equal(await colorToggle.evaluate(node => node === document.activeElement), true);
+  assert.equal(await plot.locator('line').evaluateAll(strokes => new Set(strokes.map(node => getComputedStyle(node).stroke)).size), 1);
+  await page.reload();
+  await button('Trends').click();
+  assert.equal(await colorToggle.isChecked(), false);
+  assert.equal(await key.count(), 0);
+  await colorToggle.check();
+  assert.equal(await key.locator('li').count(), 3);
+  await statistic.selectOption('games');
 
   await page.getByText('Game filters', { exact: true }).click();
   await page.getByLabel('Your color', { exact: true }).selectOption('b');
+  const opponent = page.getByLabel('Opponent', { exact: true });
+  await opponent.selectOption('club');
+  assert.equal(await colorToggle.count(), 0);
+  assert.equal(await key.count(), 0);
+  await statistic.selectOption('rating');
+  assert.equal(await colorToggle.isChecked(), true);
+  assert.equal(await key.locator('li').count(), 3);
+  await statistic.selectOption('games');
+  assert.equal(await opponent.inputValue(), 'club');
+  await opponent.selectOption('');
   assert.match(await page.locator('.pc-trend-scope').textContent(), /\b3 games\b/);
   assert.deepEqual(await endpoints(), ['Game 1', 'Game 60']);
   await clickAtFraction(6.5 / 60);
@@ -236,8 +294,10 @@ test('game numbers distinguish same-day games, preserve filtered positions, and 
   assert.deepEqual(await endpoints(), ['Game 31', 'Game 60']);
   await button('Last 10').click();
   assert.deepEqual(await endpoints(), ['Game 51', 'Game 60']);
+  await page.locator('.pc-trend-toggle').press('Enter');
   await page.reload();
   await button('Trends').click();
+  assert.equal(await page.locator('.pc-trend-filters').evaluate(node => node.open), false);
   assert.equal(await button('Game number').getAttribute('aria-pressed'), 'true');
   assert.equal(await button('Last 10').getAttribute('aria-pressed'), 'true');
   await button('Date').click();

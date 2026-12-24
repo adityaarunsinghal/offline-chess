@@ -164,6 +164,7 @@ function measure(bucket, metric, lastGame) {
 
 function aggregate(entries, {
   metric = 'rating', axis = 'date', days = 30, gameLimit = null, now = Date.now(), filters = {}, qualityStore,
+  showOpponentColors = true,
 } = {}) {
   const byGame = axis === 'game';
   const series = byGame ? gameBuckets(entries.length, gameLimit) : dateBuckets(entries, days, now);
@@ -175,11 +176,22 @@ function aggregate(entries, {
 
   for (const bucket of series.buckets) {
     let lastActive = null;
+    // Snapshot statistics always use the full record. Filterable statistics show
+    // opponent colors only when the player is looking at All opponents.
+    const opponents = showOpponentColors && (snapshot || !filters.opponent) ? new Map() : null;
     while (pos < entries.length && entries[pos][coordinate] <= bucket.end) {
       const entry = entries[pos++];
       lastGame = entry;
       if (!snapshot && !matches(entry, filters)) continue;
       bucket.games++;
+      if (opponents) {
+        const { id, name } = entry.game.level;
+        const seen = opponents.get(id);
+        if (seen) {
+          seen.games++;
+          seen.name = name;
+        } else opponents.set(id, { id, name, games: 1 });
+      }
       bucket[{ win: 'wins', draw: 'draws', loss: 'losses' }[entry.game.result]]++;
       bucket.moves += entry.moves;
       bucket.change += entry.change;
@@ -199,6 +211,7 @@ function aggregate(entries, {
         }
       }
     }
+    bucket.opponents = opponents ? [...opponents.values()] : [];
     // A numbered game excluded by the filters has no observation for this series.
     bucket.value = byGame && !bucket.games ? null : measure(bucket, metric, lastGame);
     games += bucket.games;
@@ -239,6 +252,12 @@ const trendAxis = {
 };
 const trendGameRange = {
   key: 'trend-game-range', options: [['10', 'Last 10'], ['30', 'Last 30'], ['all', 'All games']], defaultValue: 'all',
+};
+const trendColors = {
+  key: 'trend-opponent-colors', options: [['on'], ['off']], defaultValue: 'on',
+};
+const trendFiltersOpen = {
+  key: 'trend-filters-open', options: [['open'], ['closed']], defaultValue: 'closed',
 };
 
 function choiceButtons(label, setting, selected, choose) {
@@ -374,7 +393,46 @@ function svgNode(tag, attrs) {
   return node;
 }
 
-function drawGraph(chart, trend, initialIndex, filtered, onSelect) {
+const opponentHues = new Map([['beginner', 161], ['casual', 33], ['club', 218], ['expert', 292]]);
+
+function opponentColor(id) {
+  // Archived opponents outside the current presets keep a stable color across filters and axes.
+  let hue = opponentHues.get(id);
+  if (hue === undefined) {
+    hue = 0;
+    for (const char of id) hue = (31 * hue + char.charCodeAt(0)) % 360;
+  }
+  return 'hsl(' + hue + ' 60% var(--trend-color-lightness))';
+}
+
+function opponentKey(opponents) {
+  const key = element('ul', 'pc-trend-key');
+  key.setAttribute('aria-label', 'Opponent colors');
+  for (const [id, name] of opponents) {
+    const item = element('li');
+    const swatch = element('span', 'pc-trend-swatch');
+    swatch.style.backgroundColor = opponentColor(id);
+    item.append(swatch, element('span', '', name));
+    key.append(item);
+  }
+  return key;
+}
+
+// Mixed buckets give each opponent one stripe. The readout gives their game counts.
+function drawStroke(svg, colors, x1, y1, x2, y2) {
+  const dx = (x2 - x1) / colors.length, dy = (y2 - y1) / colors.length;
+  for (const [index, color] of colors.entries()) {
+    const mark = svgNode('line', {
+      x1: x1 + dx * index, y1: y1 + dy * index,
+      x2: x1 + dx * (index + 1), y2: y1 + dy * (index + 1),
+      'vector-effect': 'non-scaling-stroke',
+    });
+    mark.style.color = color;
+    svg.append(mark);
+  }
+}
+
+function drawGraph(chart, trend, initialIndex, filtered, colorByOpponent, onSelect) {
   const { buckets, metric } = trend;
   const byGame = trend.axis === 'game';
   const gameSpan = trend.last - trend.first + 1;
@@ -400,29 +458,49 @@ function drawGraph(chart, trend, initialIndex, filtered, onSelect) {
   plot.setAttribute('aria-valuemin', String(byGame ? buckets[0].end : 1));
   plot.setAttribute('aria-valuemax', String(byGame ? trend.last : buckets.length));
   const svg = svgNode('svg', { viewBox: '0 0 100 100', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
-  let path = '', penDown = false;
+  const opponents = new Map();
+  let previous = null;
   for (const [index, bucket] of buckets.entries()) {
     if (bucket.value === null) {
-      penDown = false;
+      previous = null;
       continue;
     }
     const cx = x(index), cy = y(bucket.value);
+    const colors = bucket.opponents.map(({ id, name }) => {
+      opponents.set(id, name);
+      return opponentColor(id);
+    });
+    if (!colors.length) colors.push(colorByOpponent ? 'var(--muted)' : 'var(--trend-blue)');
+    const bucketWidth = byGame ? 100 * (bucket.end - bucket.start + 1) / gameSpan : 100 / buckets.length;
     if (line) {
-      path += (penDown ? ' L ' : ' M ') + cx + ' ' + cy;
-      penDown = true;
+      if (previous) drawStroke(svg, colors, previous.x, previous.y, cx, cy);
       const point = element('i', 'pc-trend-dot');
       point.style.left = cx + '%';
       point.style.top = cy + '%';
+      point.style.maxWidth = bucketWidth + '%';
+      if (colors.length > 1) point.classList.add('pc-trend-mixed');
+      for (const color of colors) {
+        const stripe = element('span');
+        stripe.style.backgroundColor = color;
+        point.append(stripe);
+      }
       plot.append(point);
+      previous = { x: cx, y: cy };
     } else {
-      const w = Math.min(byGame ? 60 * (bucket.end - bucket.start + 1) / gameSpan : 60 / buckets.length, 7);
-      svg.append(svgNode('rect', { x: cx - w / 2, y: Math.min(cy, y(0)), width: w, height: Math.abs(y(0) - cy) }));
+      const width = Math.min(.6 * bucketWidth, 7);
+      const left = cx - width / 2;
       if (!bucket.value) {
-        svg.append(svgNode('path', { d: 'M ' + (cx - w / 2) + ' ' + cy + ' h ' + w, 'vector-effect': 'non-scaling-stroke' }));
+        drawStroke(svg, colors, left, cy, left + width, cy);
+        continue;
+      }
+      const w = width / colors.length;
+      for (const [part, color] of colors.entries()) {
+        const bar = svgNode('rect', { x: left + part * w, y: Math.min(cy, y(0)), width: w, height: Math.abs(y(0) - cy) });
+        bar.style.color = color;
+        svg.append(bar);
       }
     }
   }
-  if (path) svg.append(svgNode('path', { d: path, 'vector-effect': 'non-scaling-stroke' }));
   plot.prepend(svg);
   const cursor = element('span', 'pc-trend-cursor');
   plot.append(cursor);
@@ -437,14 +515,17 @@ function drawGraph(chart, trend, initialIndex, filtered, onSelect) {
   const date = element('span', 'pc-trend-date');
   const value = element('strong', 'pc-trend-value');
   const note = element('span', 'pc-trend-reading-note');
-  information.append(date, value, note);
+  const opponentNote = element('span', 'pc-trend-opponents');
+  information.append(date, value, note, opponentNote);
   const stepBack = button('pc-trend-step', '‹', () => inspect(active - 1));
   const stepNext = button('pc-trend-step', '›', () => inspect(active + 1));
   const stepName = byGame ? (trend.gamesPerBucket > 1 ? 'game group' : 'game') : 'date';
   stepBack.setAttribute('aria-label', 'Previous ' + stepName);
   stepNext.setAttribute('aria-label', 'Next ' + stepName);
   readout.append(information, stepBack, stepNext);
-  chart.replaceChildren(frame, readout);
+  chart.replaceChildren(frame);
+  if (opponents.size) chart.append(opponentKey(opponents));
+  chart.append(readout);
 
   let active = initialIndex;
   function inspect(index) {
@@ -461,8 +542,11 @@ function drawGraph(chart, trend, initialIndex, filtered, onSelect) {
     }
     if (bucket.value === null) note.textContent = unknownReason(metric, bucket);
     if (filtered && !bucket.games) note.textContent = 'No matching games';
+    opponentNote.hidden = !bucket.opponents.length;
+    opponentNote.textContent = bucket.opponents.length === 1 ? 'vs ' + bucket.opponents[0].name
+      : bucket.opponents.map(({ name, games }) => name + ' (' + count(games, 'game') + ')').join(' · ');
     plot.setAttribute('aria-valuenow', String(byGame ? bucket.end : active + 1));
-    plot.setAttribute('aria-valuetext', date.textContent + ', ' + value.textContent + ', ' + note.textContent);
+    plot.setAttribute('aria-valuetext', [date.textContent, value.textContent, note.textContent, opponentNote.textContent].filter(Boolean).join(', '));
     cursor.style.left = x(active) + '%';
     setDisabledStates([stepBack, stepNext], [active === 0, active === buckets.length - 1], plot);
     onSelect(bucket.start);
@@ -568,17 +652,35 @@ export function renderTrends(container, state, qualityStore) {
       syncLabel();
     }
   }
-  filterBox.addEventListener('toggle', () => { if (filterBox.open) refreshOptions(); });
+  filterBox.open = readPreference(trendFiltersOpen) === 'open';
+  filterToggle.addEventListener('click', event => {
+    // The native toggle event runs later and can be lost on an immediate reload.
+    event.preventDefault();
+    filterBox.open = !filterBox.open;
+    savePreference(trendFiltersOpen, filterBox.open ? 'open' : 'closed');
+    if (filterBox.open) refreshOptions();
+  });
   filterBox.append(filterToggle, filterGrid);
 
   const scope = element('p', 'pc-trend-scope');
+  const scopeRow = element('div', 'pc-trend-scope-row');
+  const colorLabel = element('label', 'pc-trend-color-setting');
+  const colorToggle = element('input');
+  colorToggle.type = 'checkbox';
+  colorToggle.checked = readPreference(trendColors) === 'on';
+  colorToggle.addEventListener('change', () => {
+    savePreference(trendColors, colorToggle.checked ? 'on' : 'off');
+    render();
+  });
+  colorLabel.append(colorToggle, 'Show opponent colors');
+  scopeRow.append(scope, colorLabel);
   const chart = element('div', 'pc-trend-chart');
   const definition = element('p', 'pc-insights-note pc-trend-definition');
   const failure = element('div', 'pc-trend-warning');
   const warning = element('p', 'pc-insights-note');
   warning.setAttribute('role', 'status');
   failure.append(warning, button('button small', 'Retry analysis', () => qualityStore.retry()));
-  root.append(settings, scope, chart, definition, failure, filterBox);
+  root.append(settings, scopeRow, chart, definition, failure, filterBox);
   container.replaceChildren(root);
 
   let visibleTrend;
@@ -589,7 +691,12 @@ export function renderTrends(container, state, qualityStore) {
     datePicker.hidden = byGame;
     gamePicker.hidden = !byGame;
     const gameLimit = gameRange === 'all' ? null : Number(gameRange);
-    const trend = aggregate(entries, { metric, axis, gameLimit, days: periodDays(period), filters, qualityStore });
+    const allOpponents = allRecord || !filters.opponent;
+    colorLabel.hidden = !allOpponents;
+    const colorByOpponent = allOpponents && colorToggle.checked;
+    const trend = aggregate(entries, {
+      metric, axis, gameLimit, days: periodDays(period), filters, qualityStore, showOpponentColors: colorByOpponent,
+    });
     if (qualityRefresh && visibleTrend?.first === trend.first && visibleTrend.last === trend.last && visibleTrend.warning === trend.warning &&
         trend.buckets.every((point, i) => point.analyzed === visibleTrend.buckets[i].analyzed && point.value === visibleTrend.buckets[i].value)) return;
     visibleTrend = trend;
@@ -639,7 +746,8 @@ export function renderTrends(container, state, qualityStore) {
     if (index < 0) index = trend.buckets.findLastIndex(b => b.games);
     if (index < 0) index = trend.buckets.length - 1;
     const focusLabel = chart.contains(document.activeElement) ? document.activeElement.getAttribute('aria-label') : null;
-    drawGraph(chart, trend, index, !allRecord && activeFilters > 0, position => { selectedPosition = position; });
+    drawGraph(chart, trend, index, !allRecord && activeFilters > 0, colorByOpponent,
+      position => { selectedPosition = position; });
     if (focusLabel) {
       // A redraw can leave the stepper that had focus disabled. Keep focus in the chart.
       const target = [...chart.querySelectorAll('[aria-label]')].find(node => node.getAttribute('aria-label') === focusLabel);
