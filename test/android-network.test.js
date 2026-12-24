@@ -1,6 +1,7 @@
 // What the documentation promises about the network, held to the source: only GitHubUpdater goes
 // online, the WebView that shows the game cannot, and a release keeps the shape the updater reads.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
 
@@ -41,7 +42,24 @@ test('the updater reads the repository, tag and asset name that releases are pub
   assert.match(updater, /ASSET = "offline-chess\.apk"/);
   assert.match('v' + version, /^v\d{1,4}\.\d{1,3}\.\d{1,3}$/);
   const publishing = await file('ANDROID.md');
-  assert.match(publishing, /gh release create v<version> \/tmp\/offline-chess\.apk/);
+  const sourceNotice = await file('public/licenses/stockfish-SOURCE.txt');
+  const artifact = sourceNotice.match(/releases\/download\/[^/\s]+\/(\S+\.tar\.gz)/)[1];
+  assert.ok(publishing.includes('source_archive=".local/releases/v$version/' + artifact + '"'));
+  assert.match(publishing, /gh release create "v\$version" \/tmp\/offline-chess\.apk "\$source_archive"/);
+  for (const ext of ['js', 'wasm']) {
+    const filename = 'stockfish-19-lite-single.' + ext;
+    const bytes = await readFile(new URL('../public/engine/stockfish/' + filename, import.meta.url));
+    assert.ok(sourceNotice.includes(createHash('sha256').update(bytes).digest('hex') + '  ' + filename));
+  }
+});
+
+test('Android 9 and 10 collect APK certificates before the updater checks SigningInfo', async () => {
+  const updater = await file(javaDir + 'GitHubUpdater.java');
+  assert.match(updater, /int flags = Build\.VERSION\.SDK_INT >= 28 \? PackageManager\.GET_SIGNING_CERTIFICATES : PackageManager\.GET_SIGNATURES;/);
+  assert.match(updater, /int archiveFlags = flags;/);
+  assert.match(updater, /if \(Build\.VERSION\.SDK_INT == 28 \|\| Build\.VERSION\.SDK_INT == 29\) \{\s*archiveFlags \|= PackageManager\.GET_SIGNATURES;\s*\}/);
+  assert.match(updater, /getPackageArchiveInfo\(apk\.getPath\(\), archiveFlags\)/);
+  assert.match(updater, /signers\(manager\.getPackageInfo\(app\.getPackageName\(\), flags\)\)/);
 });
 
 test('the page can only ask the updater for its own four steps', async () => {

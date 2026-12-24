@@ -26,7 +26,7 @@ export const aboutDocuments = {
       { heading: 'Stockfish network weights', file: 'licenses/stockfish-network-CC0.txt' },
       { heading: 'Stockfish compiler runtime', file: 'licenses/stockfish-toolchain-LICENSES.txt' },
       { heading: 'idb', note: 'Local game and review storage', file: 'licenses/idb-ISC.txt' },
-      { heading: 'Chess pieces', note: 'Carved wood and classic piece sets', file: 'pieces/LICENSE.txt' },
+      { heading: 'Chess pieces', note: 'Art Deco, carved wood and classic piece sets', file: 'pieces/LICENSE.txt' },
       { heading: 'Barlow Condensed', note: 'Heading typeface', file: 'fonts/Barlow-Condensed-LICENSE.txt' },
       { heading: 'DM Sans', note: 'Text typeface', file: 'fonts/DM-Sans-LICENSE.txt' },
     ],

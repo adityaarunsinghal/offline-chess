@@ -1,7 +1,7 @@
 Stockfish 19 Lite WASM
 
 Offline Chess uses the unmodified single-threaded lite engine from Stockfish.js
-19.0.2 for Strong Review. The Stockfish developers wrote the original engine.
+19.0.2 for move review. The Stockfish developers wrote the original engine.
 Nathan Rugg and Chess.com maintain the WebAssembly port. The engine is
 distributed under the GNU General Public License, version 3. The license is
 stockfish-GPL-3.0.txt in the app and Copying.txt in the source archive.

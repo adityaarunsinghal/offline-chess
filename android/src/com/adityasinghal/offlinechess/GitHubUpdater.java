@@ -542,7 +542,13 @@ public final class GitHubUpdater {
     private void checkPackage(File apk) throws Mismatch, PackageManager.NameNotFoundException {
         PackageManager manager = app.getPackageManager();
         int flags = Build.VERSION.SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
-        PackageInfo archive = manager.getPackageArchiveInfo(apk.getPath(), flags);
+        int archiveFlags = flags;
+        // Android 9 and 10 collect archive certificates only with GET_SIGNATURES, then return
+        // SigningInfo when GET_SIGNING_CERTIFICATES is also set. Installed packages need only flags.
+        if (Build.VERSION.SDK_INT == 28 || Build.VERSION.SDK_INT == 29) {
+            archiveFlags |= PackageManager.GET_SIGNATURES;
+        }
+        PackageInfo archive = manager.getPackageArchiveInfo(apk.getPath(), archiveFlags);
         if (archive == null) throw new Mismatch("Not an Android package");
         if (!app.getPackageName().equals(archive.packageName)) throw new Mismatch("Package " + archive.packageName);
         if (versionCode(archive) <= installedVersionCode()) throw new Mismatch("Not newer");

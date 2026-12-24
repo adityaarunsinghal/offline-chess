@@ -111,12 +111,14 @@ Tag the release commit as `v<version>`. From a clean checkout of that tag, build
 ```sh
 npm ci && npm run build && npm test && npm run test:browser
 git status --short                 # must print nothing
+version=$(node -p "require('./package.json').version")
 sh scripts/reproducible-build.sh   # builds the unsigned APK and prints its SHA-256
 node scripts/android-sign.mjs      # signs it with the release key
-sh scripts/verify-apk.sh .local/releases/offline-chess-<version>.apk
-cp .local/releases/offline-chess-<version>.apk /tmp/offline-chess.apk
-shasum -a 256 /tmp/offline-chess.apk
-gh release create v<version> /tmp/offline-chess.apk --title "Offline Chess <version>" --notes-file notes.md
+sh scripts/verify-apk.sh ".local/releases/offline-chess-$version.apk"
+cp ".local/releases/offline-chess-$version.apk" /tmp/offline-chess.apk
+source_archive=".local/releases/v$version/stockfish-19.0.2-lite-source.tar.gz"
+shasum -a 256 /tmp/offline-chess.apk "$source_archive"
+gh release create "v$version" /tmp/offline-chess.apk "$source_archive" --verify-tag --title "Offline Chess $version" --notes-file ".local/releases/v$version/notes.md"
 ```
 
 Publish only if `verify-apk.sh` prints `MATCH` and names the release certificate. `scripts/android-sign.mjs` reads the key from `POCKET_CHESS_SIGNING_DIR` or `.local/android-signing/`, never creates one, and writes `.local/releases/offline-chess-<version>.apk`. It signs with `apksigner sign --alignment-preserved true`. Without that option, apksigner from build-tools 35 or later rewrites the padding of every uncompressed entry, and the signature can no longer be copied onto a rebuild. `npm run android` still builds and signs in one step for testing, but its APK matches the source only when the host JDK is release 21.

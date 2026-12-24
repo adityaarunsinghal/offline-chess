@@ -4,8 +4,8 @@ Bug reports, fixes and improvements are welcome. For anything larger than a smal
 
 ## What the app must stay
 
-- **Offline.** No network requests, analytics, ads, accounts or crash reporting. The Android build fails if the APK requests any permission.
-- **Small.** chess.js is the only runtime dependency. Discuss a new dependency in an issue before adding it.
+- **Offline.** Play, review and storage run on the device. Only the GitHub build's user-initiated updater uses network access and permission to install its update. The Play build and builds without the updater request no permissions.
+- **Small.** The app bundles chess.js, idb and the two offline chess engines. When proposing a runtime dependency, explain what code it replaces and its effect on download size and offline use.
 - **Readable on a small phone.** Every screen has to work at 320 CSS pixels wide, in landscape, and with motion turned off.
 - **Compatible with existing installs.** The application ID `com.adityasinghal.offlinechess` never changes. The app was named Pocket Chess through 1.2.0, and the backup format name and the database, cache and preference names keep that earlier name on purpose. Renaming any of them strands a player's saved games or exported backups.
 

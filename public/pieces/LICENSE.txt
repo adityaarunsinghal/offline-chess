@@ -1,3 +1,7 @@
+Art Deco pieces · Offline Chess
+Project artwork introduced in commit 1ad15f0. Distributed under the Offline Chess
+project license, GNU General Public License version 3 or later.
+
 Staunton Pieces · Wood render set
 James Clarke · https://github.com/clarkerubber/Staunton-Pieces
 Rendered from the Source/Staunton models with maple and walnut finishes and a camera 12 degrees above the board. The king’s cross and queen’s crown are accentuated for small screens.
