@@ -1,0 +1,1 @@
+In Stats, Export backup saves a timestamped JSON file with your active game, saved move lists and older summaries. Tap Share history to send it to Google Drive through Android’s share menu. All games now keep their moves by default. If you chose a numbered limit, you can back up an over-limit archive before applying that limit after an update or import.

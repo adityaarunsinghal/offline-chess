@@ -28,9 +28,11 @@ Open the downloaded APK and tap **Install**. If Android asks, allow installation
 
 ## Keep your games
 
-By default, the newest 50 finished games keep all their moves for replay and PGN export. Older games still count toward your rating and record. Choose **Settings → Saved games → All games** to keep every move.
+**All games** is the default under **Settings → Saved games**. An explicit limit still applies to future finished games. Updating the app or importing an archive preserves existing move lists until you choose to shorten the archive.
 
-Before switching phones, uninstalling, or clearing app storage, use **Stats → Export backup**. Restore the file with **Stats → Import backup**. The file carries your current game and history. Preferences stay on each device. If you still use **Pocket Chess** (1.0–1.2), the same export and import steps bring its games into Offline Chess.
+Use **Stats → Export backup** to save an offline JSON file such as `history-until-2026-12-24T05-30-00.000Z.json`. The filename uses the export time in UTC. For Google Drive on Android, tap **Share history**, choose **Drive**, then choose a folder and save. Drive handles syncing. You can also upload a locally saved file later.
+
+Restore the file with **Stats → Import backup**. It includes the unfinished game, your side, the opponent level, and recorded times and results. For offline analysis, replay each full game's `moves` array from the standard starting position. Moves use UCI coordinates such as `e2e4` and `a7a8n` for a knight promotion. Games already reduced to summaries carry their saved opening and totals. Preferences stay on each device. The same import also reads backups from **Pocket Chess** 1.0–1.2.
 
 Backups with Great and OK counts in game summaries require Offline Chess 1.10.0 or later to restore. Backups that include foreground play time require at least 1.8.1. Older finished games keep their recorded elapsed times. For a game already in progress when you upgrade, **since update** marks the portion measured by the new clock. If the app is force-stopped during play, the last few seconds since its checkpoint may be missing.
 

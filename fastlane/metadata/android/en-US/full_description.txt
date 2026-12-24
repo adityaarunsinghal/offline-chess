@@ -13,13 +13,13 @@ Improve
 • A practice rating that follows your results against the bots
 • A result card after every game with your rating change, the time it took and your win streak
 • Move review for every finished game, showing how your moves were rated and letting you compare a miss with the suggested move
-• Trends for 23 statistics over 7 days, 30 days or all time, filtered by color, opponent, opening or weekday
+• Trends by date or game number, filtered by color, opponent, opening or weekday
 • Win, draw and loss records by opponent and color
 
 Your games stay on your device
 • No ads, no in-app purchases, no accounts and no tracking
 • The game never goes online. The only network use is Check for updates in Settings, which asks GitHub for a newer version when you tap it
 • Games are stored only on your device, and you choose how many keep their moves
-• Export a backup file, or a PGN of any game, whenever you like
+• Save a timestamped history file offline, share it to Google Drive, or export a saved game as PGN
 
 Offline Chess is free software under the GNU General Public License, version 3 or later. The source code is at https://github.com/adityaarunsinghal/offline-chess
