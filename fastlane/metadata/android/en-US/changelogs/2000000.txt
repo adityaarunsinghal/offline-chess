@@ -1,0 +1,1 @@
+Game review now uses Stockfish 19 Lite offline. It rates games with saved moves again once, then reuses the results. Older summaries keep their ratings. Stats shows your last-selected Trends chart, three games per history page and backup actions in one row. Backup filenames now start with offline-chess-history-until and include the export time in UTC.
