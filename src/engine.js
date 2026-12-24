@@ -1,4 +1,5 @@
 import { getLevel } from './levels.js'
+import { chooseOpeningMove } from './opening-book.js'
 
 export { LEVELS, getLevel } from './levels.js'
 
@@ -63,8 +64,13 @@ export async function getBotMove(chess, levelId) {
   if (chess.isGameOver()) return null
   const legalMoves = chess.moves({ verbose: true })
   if (legalMoves.length === 1) return coordinates(legalMoves[0])
+  const level = getLevel(levelId).id
+  if (level === 'club' || level === 'expert') {
+    const opening = chooseOpeningMove(chess, legalMoves)
+    if (opening) return coordinates(opening)
+  }
   const position = positionForSearch(chess)
-  const settings = settingsByLevel[getLevel(levelId).id]
+  const settings = settingsByLevel[level]
 
   return new Promise((resolve, reject) => {
     let worker

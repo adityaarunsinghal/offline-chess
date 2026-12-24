@@ -5,7 +5,7 @@ import { chromium } from '@playwright/test'
 import { preview } from 'vite'
 import { recordedHalfMoves, waitForHalfMoves, withoutBotDelay } from './support.mjs'
 
-test('the offline-ready web app starts a real chess worker after the server is gone', async t => {
+test('the built app plays its opening book and searches offline after the server is gone', async t => {
   const server = await preview({
     configFile: false,
     logLevel: 'error',
@@ -15,6 +15,7 @@ test('the offline-ready web app starts a real chess worker after the server is g
   const browser = await chromium.launch()
   t.after(() => browser.close())
   const context = await browser.newContext()
+  await withoutBotDelay(context)
   const page = await context.newPage()
   const address = server.httpServer.address()
   await page.goto('http://127.0.0.1:' + address.port + '/')
@@ -22,6 +23,40 @@ test('the offline-ready web app starts a real chess worker after the server is g
   await server.close()
   await context.setOffline(true)
   await page.reload()
+
+  const searches = []
+  page.on('worker', worker => {
+    if (new URL(worker.url()).pathname.endsWith('/engine/search.js')) searches.push(worker)
+  })
+
+  await page.locator('#new-game').click()
+  await page.locator('#level').selectOption('club')
+  await page.getByRole('button', { name: 'Start game' }).click()
+  const square = name => page.locator('#board [data-square="' + name + '"]')
+  await square('e2').click()
+  await square('e4').click()
+  await waitForHalfMoves(page, 2)
+  const reply = await page.locator('#moves .latest').textContent()
+  assert.ok(['e5', 'c5', 'e6', 'c6'].includes(reply), reply)
+  assert.equal(searches.length, 0)
+
+  await page.reload()
+  await waitForHalfMoves(page, 2)
+  assert.equal(await page.locator('#moves .latest').textContent(), reply)
+  await square('a2').click()
+  await square('a3').click()
+  await waitForHalfMoves(page, 4)
+  assert.equal(searches.length, 1)
+
+  await page.locator('#new-game').click()
+  await page.locator('#level').selectOption('expert')
+  await page.getByLabel('Black', { exact: true }).check()
+  await page.getByRole('button', { name: 'Start game' }).click()
+  await page.getByRole('button', { name: 'Replace game', exact: true }).click()
+  await waitForHalfMoves(page, 1)
+  const first = await page.locator('#moves .latest').textContent()
+  assert.ok(['e4', 'd4', 'c4', 'Nf3'].includes(first), first)
+  assert.equal(searches.length, 1)
 
   const best = await page.evaluate(() => new Promise((resolve, reject) => {
     const fen = '8/5P1k/5K2/8/8/8/8/8 w - - 0 1'

@@ -4,6 +4,7 @@ import test from 'node:test'
 import vm from 'node:vm'
 import { Chess } from 'chess.js'
 import { cancelBotMove, getBotMove, LEVELS } from '../src/engine.js'
+import { openingLines } from '../src/opening-book.js'
 
 const engineFolder = new URL('../public/engine/', import.meta.url)
 const vendor = readFileSync(new URL('garbochess.js', engineFolder), 'utf8')
@@ -52,6 +53,13 @@ function runRealWorker(request, send) {
   makeWorker(send).onmessage({ data: request })
 }
 
+function outOfBook() {
+  const chess = new Chess()
+  chess.move('a3')
+  chess.move('h6')
+  return chess
+}
+
 test('every bot returns a chess.js coordinate move and preserves the caller’s game', async t => {
   const observed = installWorker(t, runRealWorker)
   const chess = new Chess()
@@ -63,7 +71,55 @@ test('every bot returns a chess.js coordinate move and preserves the caller’s 
     assert.equal(replay.move(suggestion).color, 'b')
     assert.equal(chess.pgn(), before)
   }
-  assert.equal(observed.terminated, LEVELS.length)
+  // Beginner and Casual evaluate the position; Club and Expert have prepared replies.
+  assert.equal(observed.terminated, 2)
+})
+
+test('every authored opening line plays legally from the starting board', () => {
+  for (const [weight, line] of openingLines) {
+    assert.ok(Number.isFinite(weight) && weight > 0, line)
+    const chess = new Chess()
+    for (const san of line.split(' ')) assert.equal(chess.move(san, { strict: true }).san, san, line)
+  }
+})
+
+test('Club and Expert vary their prepared moves for both sides without starting a worker', async t => {
+  let roll
+  t.mock.method(Math, 'random', () => roll)
+  // Different draws can also select the same main line because choices are weighted.
+  for (const level of ['club', 'expert']) {
+    for (const [first, samples] of [
+      [null, [[0, 'e4'], [0.4, 'e4'], [0.55, 'd4'], [0.86, 'c4'], [0.98, 'Nf3']]],
+      ['e4', [[0, 'e5'], [0.4, 'e5'], [0.5, 'c5'], [0.8, 'e6'], [0.96, 'c6']]],
+      ['d4', [[0, 'd5'], [0.4, 'd5'], [0.6, 'Nf6'], [0.99, 'f5']]],
+    ]) {
+      const chess = new Chess()
+      if (first) chess.move(first)
+      for (const [draw, san] of samples) {
+        roll = draw
+        const move = await getBotMove(chess, level)
+        assert.equal(new Chess(chess.fen()).move(move).san, san)
+      }
+    }
+  }
+})
+
+test('a replayed opening reaches its final book move and then uses ordinary search', async t => {
+  const observed = installWorker(t, (_, send) => send({ done: true }))
+  const chess = new Chess()
+  for (const san of 'e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O'.split(' ')) chess.move(san)
+  assert.equal(chess.move(await getBotMove(chess, 'expert')).san, 'Be7')
+  assert.equal(observed.requests.length, 0)
+  await getBotMove(chess, 'expert')
+
+  const deviation = new Chess()
+  for (const san of ['e4', 'e5', 'a3']) deviation.move(san)
+  await getBotMove(deviation, 'club')
+
+  // With only the board from an imported FEN there is no opening line to follow.
+  const setup = new Chess(deviation.fen())
+  await getBotMove(setup, 'expert')
+  assert.deepEqual(observed.requests.map(({ position }) => position.fen), [chess.fen(), deviation.fen(), setup.fen()])
 })
 
 test('beginner takes the poisoned rook and casual sees the recapture at the same random draw', async t => {
@@ -125,7 +181,7 @@ test('supplies the available history and respects draws including threefold and 
 test('superseding a search releases its worker and ignores a late reply', async t => {
   const replies = []
   const observed = installWorker(t, (_, send) => replies.push(send))
-  const chess = new Chess()
+  const chess = outOfBook()
   const first = getBotMove(chess, 'expert')
   const rejected = assert.rejects(first, { name: 'AbortError' })
   const second = getBotMove(chess, 'club')
@@ -141,7 +197,7 @@ test('superseding a search releases its worker and ignores a late reply', async 
 test('canceling explicitly and changing the board both suppress stale moves', async t => {
   const replies = []
   const observed = installWorker(t, (_, send) => replies.push(send))
-  const chess = new Chess()
+  const chess = outOfBook()
   const first = getBotMove(chess, 'expert')
   cancelBotMove()
   await assert.rejects(first, { name: 'AbortError' })
@@ -160,9 +216,10 @@ test('invalid answers fall back to a legal move while preserving a valid partial
     else send({ move: 'e2e4', done: false })
     send({ move: 'e2e8', done: true })
   })
-  const first = await getBotMove(new Chess(), 'club')
-  assert.equal(new Chess().move(first).color, 'w')
-  assert.deepEqual(await getBotMove(new Chess(), 'club'), { from: 'e2', to: 'e4' })
+  const chess = outOfBook()
+  const first = await getBotMove(chess, 'club')
+  assert.equal(new Chess(chess.fen()).move(first).color, 'w')
+  assert.deepEqual(await getBotMove(chess, 'club'), { from: 'e2', to: 'e4' })
 })
 
 test('a stalled worker releases the latest completed iteration at the deadline', async t => {
@@ -177,7 +234,7 @@ test('a worker that crashes after a legal candidate still plays that candidate',
     send({ move: 'g1f3', done: false })
     this.onerror({ preventDefault() {} })
   })
-  assert.deepEqual(await getBotMove(new Chess(), 'expert'), { from: 'g1', to: 'f3' })
+  assert.deepEqual(await getBotMove(outOfBook(), 'expert'), { from: 'g1', to: 'f3' })
   assert.equal(observed.terminated, 1)
 })
 
@@ -185,7 +242,7 @@ test('an engine that never answers is reported, and no weaker move is played for
   const unavailable = { name: 'EngineUnavailableError' }
   const chess = new Chess()
   // No Worker at all: the script cannot start.
-  await assert.rejects(getBotMove(chess, 'club'), unavailable)
+  await assert.rejects(getBotMove(outOfBook(), 'club'), unavailable)
 
   const stages = [
     // The worker script fails to load, or throws before its first candidate.
