@@ -113,6 +113,8 @@ test('two browser tabs commit one move and one finish, survive reload, and recov
   const pages = await Promise.all([context.newPage(), context.newPage()]);
   await Promise.all(pages.map(open));
   const [first, second] = pages;
+  const pageErrors = [];
+  first.on('pageerror', error => pageErrors.push(error.message));
   await first.evaluate(async () => {
     await store.startGame({ playerColor: 'w', level: club });
     await store.playMove(store.state.active.id, 0, 'e2e4');
@@ -141,12 +143,13 @@ test('two browser tabs commit one move and one finish, survive reload, and recov
       await store.resign(store.state.active.id, 2);
       throw new Error('The save unexpectedly succeeded.');
     } catch (error) {
-      return { message: error.message, warning: store.warning, backup: store.exportBackup() };
+      return { message: error.message, cause: error.cause?.name, warning: store.warning, backup: store.exportBackup() };
     } finally {
       IDBObjectStore.prototype.put = original;
     }
   });
   assert.match(failure.message, /storage is full/);
+  assert.equal(failure.cause, 'QuotaExceededError');
   assert.equal(failure.message, failure.warning);
   assert.equal(failure.backup, before);
   await open(first);
@@ -166,6 +169,29 @@ test('two browser tabs commit one move and one finish, survive reload, and recov
   await first.evaluate(source => store.replaceBackup(source), after);
   await second.waitForFunction(() => store.state.games.length === 1 && store.state.active === null);
   assert.equal(await second.evaluate(() => store.exportBackup()), after);
+
+  // An asynchronous request failure also rolls back the clear and every queued
+  // add. Keep its original cause even when later requests reject with AbortError.
+  const cause = await first.evaluate(async () => {
+    const backup = JSON.parse(store.exportBackup());
+    backup.games = ['first', 'second', 'third'].map(id => ({ ...backup.games[0], id }));
+    const add = IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add = function (value, ...args) {
+      if (this.name === 'archive') return add.call(this, value, 1);
+      return add.call(this, value, ...args);
+    };
+    try {
+      await store.replaceBackup(JSON.stringify(backup));
+    } catch (error) {
+      return error.cause?.name;
+    } finally {
+      IDBObjectStore.prototype.add = add;
+    }
+  });
+  assert.equal(cause, 'ConstraintError');
+  await open(first);
+  assert.equal(await first.evaluate(() => store.exportBackup()), after);
+  assert.deepEqual(pageErrors, []);
 });
 
 // Generate six weeks of deterministic, distinct move histories outside the timed region.

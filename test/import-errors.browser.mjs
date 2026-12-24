@@ -18,7 +18,7 @@ test('choosing a PGN, a cut-off file or an edited backup explains the problem in
     format: 'pocket-chess', version: 1, active: null,
     games: [{ id: 'edited', playerColor: 'w', level: club, moves: ['e2e5'], startedAt: 1, endedAt: 2, result: 'loss', reason: 'resignation' }],
   };
-  const notABackup = 'Could not import this backup. This is not an Offline Chess backup. Choose the .json file saved by Export backup.';
+  const notABackup = 'Could not import this backup. This is not an Offline Chess backup. Choose the .json file saved by Device backup → Export.';
   const files = [
     ['game.pgn', '[Event "Offline Chess practice"]\n[Site "Local"]\n\n1. e4 e5 *\n', notABackup],
     ['cut-off.json', JSON.stringify(backup).slice(0, 60), notABackup],

@@ -1,4 +1,5 @@
-import { Chess } from 'chess.js';
+import { Chess, DEFAULT_POSITION } from 'chess.js';
+import { openDatabase, runTransaction } from './database.js';
 import { isSummary, LEGACY_REVIEW_KINDS, playerMoveCount, REVIEW_KINDS } from './model.js';
 import { createQualityEngine, QUALITY_VERSION } from './quality-engine.js';
 
@@ -39,6 +40,12 @@ function tally(results, categories) {
   return total;
 }
 
+function methodCategories(method) {
+  // The last Garbo method already split Good into Great and OK.
+  return method === QUALITY_VERSION || method === 'garbo-review-4-adaptive4-lines-win3-10'
+    ? REVIEW_KINDS : LEGACY_REVIEW_KINDS;
+}
+
 function validResult(result, categories = REVIEW_KINDS) {
   return categories.includes(result?.category) && uciMove.test(result.bestMove)
     && typeof result.bestSan === 'string' && result.bestSan.length > 0
@@ -69,65 +76,41 @@ function accept(entry, results) {
   }
 }
 
-function openCache(factory, name) {
-  return new Promise((resolve, reject) => {
-    const request = factory.open(name, 1);
-    let blocked = false;
-    request.onupgradeneeded = () => request.result.createObjectStore('games');
-    request.onblocked = () => {
-      blocked = true;
-      reject(new Error('Move analysis storage is busy.'));
-    };
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => {
-      if (blocked) request.result.close();
-      else resolve(request.result);
-    };
-  });
-}
-
 // Index the earlier methods by exact game, side and line. Their counts may still be
 // needed if the game loses its moves before the current method finishes reviewing it.
-function earlierReviewKeys(db) {
-  return new Promise((resolve, reject) => {
-    const current = JSON.stringify([QUALITY_VERSION]).slice(0, -1) + ',';
-    const tx = db.transaction('games', 'readonly');
-    const store = tx.objectStore('games');
-    const before = store.getAllKeys(IDBKeyRange.upperBound(current, true));
-    const after = store.getAllKeys(IDBKeyRange.lowerBound(current + '\uffff', true));
-    tx.onabort = () => reject(tx.error);
-    tx.oncomplete = () => {
-      const keys = new Map();
-      for (const key of [...before.result, ...after.result]) {
-        let parts;
-        try { parts = JSON.parse(key); } catch { continue; }
-        if (!Array.isArray(parts) || parts.length !== 4
-          || typeof parts[0] !== 'string' || !/^[A-Za-z0-9._-]{1,80}$/.test(parts[0])) continue;
-        const currentKey = JSON.stringify([QUALITY_VERSION, ...parts.slice(1)]);
-        if (!keys.has(currentKey)) keys.set(currentKey, []);
-        keys.get(currentKey).push(key);
-      }
-      resolve(keys);
-    };
-  });
+async function earlierReviewKeys(db) {
+  const current = JSON.stringify([QUALITY_VERSION]).slice(0, -1) + ',';
+  const ranges = [IDBKeyRange.upperBound(current, true), IDBKeyRange.lowerBound(current + '\uffff', true)];
+  const lists = await runTransaction(db.transaction('games'), ({ store }) =>
+    Promise.all(ranges.map(async range => store.getAllKeys(range))));
+  const keys = new Map();
+  for (const key of lists.flat()) {
+    let parts;
+    try { parts = JSON.parse(key); } catch { continue; }
+    if (!Array.isArray(parts) || parts.length !== 4
+      || typeof parts[0] !== 'string' || !/^[A-Za-z0-9._-]{1,80}$/.test(parts[0])) continue;
+    const currentKey = JSON.stringify([QUALITY_VERSION, ...parts.slice(1)]);
+    if (!keys.has(currentKey)) keys.set(currentKey, []);
+    keys.get(currentKey).push(key);
+  }
+  return keys;
 }
 
 // A summary's review was folded into its record when its moves were removed. A result still
 // saved under its ID was written by another tab after that, and can never be read again.
-function dropSummaryReviews(db, games) {
+async function dropSummaryReviews(db, games) {
   const ids = new Set();
   for (const game of games ?? []) if (isSummary(game)) ids.add(game.id);
   if (!ids.size) return;
   try {
-    const store = db.transaction('games', 'readwrite').objectStore('games');
-    const keys = store.getAllKeys();
-    keys.onsuccess = () => {
-      for (const key of keys.result) {
+    await runTransaction(db.transaction('games', 'readwrite'), async ({ store }) => {
+      const keys = await store.getAllKeys();
+      await Promise.all(keys.map(async key => {
         let id;
-        try { id = JSON.parse(key)[1]; } catch { continue; }
-        if (ids.has(id)) store.delete(key);
-      }
-    };
+        try { id = JSON.parse(key)[1]; } catch { return; }
+        if (ids.has(id)) await store.delete(key);
+      }));
+    });
   } catch {
     // Unread results only take up space.
   }
@@ -136,101 +119,63 @@ function dropSummaryReviews(db, games) {
 // Saved results for games given as `{ key, total }`. With many games, list the keys first:
 // an imported record can hold thousands of games and no saved result at all.
 function readSaved(db, wanted, earlier) {
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('games', 'readonly');
-    const store = tx.objectStore('games');
-    let reads;
-    const readAll = present => {
-      reads = wanted.map(({ key }) => [key, ...(earlier.get(key) ?? [])]
-        .filter(candidate => !present || present.has(candidate))
-        .map(candidate => ({ key: candidate, request: store.get(candidate) })));
-    };
-    if (wanted.length > 64) {
-      const keys = store.getAllKeys();
-      keys.onsuccess = () => readAll(new Set(keys.result));
-    } else readAll();
-    tx.onabort = () => reject(tx.error);
-    tx.oncomplete = () => resolve(reads.map((candidates, i) => {
+  return runTransaction(db.transaction('games'), async ({ store }) => {
+    const present = wanted.length > 64 ? new Set(await store.getAllKeys()) : null;
+    return Promise.all(wanted.map(async ({ key, total }) => {
+      const candidates = [key, ...(earlier.get(key) ?? [])].filter(candidate => !present || present.has(candidate));
+      const values = await Promise.all(candidates.map(async candidate => store.get(candidate)));
       // A summary has one method. Keep the longest committed prefix, with ties
       // going to the current method; overlapping moves are never added together.
       let best = [];
       let method = QUALITY_VERSION;
-      for (const { key, request } of candidates) {
-        const current = key === wanted[i].key;
-        const results = validPrefix(request.result, wanted[i].total, current ? REVIEW_KINDS : LEGACY_REVIEW_KINDS);
+      for (const [index, candidate] of candidates.entries()) {
+        const candidateMethod = candidate === key ? QUALITY_VERSION : JSON.parse(candidate)[0];
+        const results = validPrefix(values[index], total, methodCategories(candidateMethod));
         if (results.length > best.length) {
           best = results;
-          method = current ? QUALITY_VERSION : JSON.parse(key)[0];
+          method = candidateMethod;
         }
       }
-      return { method, ...tally(best, method === QUALITY_VERSION ? REVIEW_KINDS : LEGACY_REVIEW_KINDS) };
+      return { method, ...tally(best, methodCategories(method)) };
     }));
   });
 }
 
 function deleteKeys(db, keys) {
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('games', 'readwrite');
-    const store = tx.objectStore('games');
-    for (const key of keys) store.delete(key);
-    tx.onabort = () => reject(tx.error);
-    tx.oncomplete = () => resolve();
-  });
+  return runTransaction(db.transaction('games', 'readwrite'), ({ store }) =>
+    Promise.all(keys.map(async key => store.delete(key))));
 }
 
 function measure(db) {
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('games', 'readonly');
-    const walk = tx.objectStore('games').openCursor();
+  return runTransaction(db.transaction('games'), async ({ store }) => {
     const use = { games: 0, bytes: 0 };
-    walk.onsuccess = () => {
-      const cursor = walk.result;
-      if (!cursor) return;
+    for await (const cursor of store) {
       use.games++;
       use.bytes += String(cursor.key).length + JSON.stringify(cursor.value).length;
-      cursor.continue();
-    };
-    tx.onabort = () => reject(tx.error);
-    tx.oncomplete = () => resolve(use);
+    }
+    return use;
   });
 }
 
 function readBatch(db, entries) {
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('games', 'readonly');
-    const store = tx.objectStore('games');
-    const reads = entries.map(entry => store.get(entry.key));
-    tx.onabort = () => reject(tx.error);
-    tx.oncomplete = () => resolve(reads.map((read, i) => validPrefix(read.result, entries[i].total)));
-  });
+  return runTransaction(db.transaction('games'), ({ store }) =>
+    Promise.all(entries.map(async entry => validPrefix(await store.get(entry.key), entry.total))));
 }
 
 function saveMove(db, entry, index, move) {
-  return new Promise((resolve, reject) => {
-    // Transactions across tabs cannot replace a longer saved prefix with a
-    // shorter one. A duplicate computation adopts the already committed result.
-    const tx = db.transaction('games', 'readwrite');
-    const store = tx.objectStore('games');
-    const read = store.get(entry.key);
-    let saved;
-    let failure;
-    read.onsuccess = () => {
-      try {
-        if (read.result?.length > index) saved = validPrefix(read.result, entry.total);
-        if (!saved || saved.length <= index) {
-          saved = [...entry.results.slice(0, index), move];
-          store.put(saved, entry.key);
-        }
-        if (saved.length === entry.total && entry.earlierKeys) {
-          for (const key of entry.earlierKeys) store.delete(key);
-        }
-      } catch (error) {
-        failure = error;
-        tx.abort();
-      }
-    };
-    tx.onabort = () => reject(failure ?? tx.error);
-    tx.oncomplete = () => resolve(saved);
+  // Transactions across tabs cannot replace a longer saved prefix with a
+  // shorter one. A duplicate computation adopts the already committed result.
+  return runTransaction(db.transaction('games', 'readwrite'), async ({ store }) => {
+    const value = await store.get(entry.key);
+    let saved = value?.length > index ? validPrefix(value, entry.total) : [];
+    if (saved.length <= index) {
+      saved = [...entry.results.slice(0, index), move];
+      await store.put(saved, entry.key);
+    }
+    if (saved.length === entry.total && entry.earlierKeys) {
+      await Promise.all(entry.earlierKeys.map(async key => store.delete(key)));
+    }
+    return saved;
   });
 }
 
@@ -260,14 +205,14 @@ async function advance(cursor, game, ply, signal) {
   let sliceStart = performance.now();
   while (cursor.ply < ply && !signal.aborted) {
     const uci = game.moves[cursor.ply];
-    // chess.js counts a position with an en-passant square it cannot use, such as a pinned
-    // capture, apart from the same placement later, but leaves that square out of its usual
-    // FEN. Writing the square keeps the reviewer's repetition count equal to the rules' count.
-    const before = cursor.chess.fen({ forceEnpassantSquare: true });
     const move = cursor.chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
     if (move.lan !== uci) throw new Error('Invalid archive move.');
-    if (move.piece === 'p' || move.captured) cursor.history.length = 0;
-    else cursor.history.push(before);
+    if (move.piece === 'p' || move.captured) {
+      // Preserve the en-passant square even when a capture is pinned. chess.js counts that
+      // starting position apart from later repeats when the square is no longer available.
+      cursor.historyMoves.length = 0;
+      cursor.historyFen = cursor.chess.fen({ forceEnpassantSquare: true });
+    } else cursor.historyMoves.push(uci);
     cursor.ply++;
     if (performance.now() - sliceStart >= 6) {
       await idle(signal);
@@ -323,7 +268,7 @@ export function createQualityStore(options = {}) {
   }
 
   async function analyze(entry, engine, signal) {
-    const cursor = { chess: new Chess(), ply: 0, history: [] };
+    const cursor = { chess: new Chess(), ply: 0, historyFen: DEFAULT_POSITION, historyMoves: [] };
     const offset = playerOffset(entry.game);
     while (pending(entry) && !signal.aborted) {
       await idle(signal);
@@ -336,7 +281,8 @@ export function createQualityStore(options = {}) {
         if (signal.aborted) return;
         const played = entry.game.moves[ply];
         const { kind, bestMove, bestSan, lossCp, reason, depth, playedLine, bestLine, quiescence } = await engine.evaluateChoice(
-          { fen: cursor.chess.fen({ forceEnpassantSquare: true }), history: cursor.history }, played, signal);
+          { fen: cursor.chess.fen({ forceEnpassantSquare: true }),
+            historyFen: cursor.historyFen, historyMoves: cursor.historyMoves }, played, signal);
         move = { category: kind, bestMove, bestSan, lossCp, reason, depth };
         if (quiescence === false) move.quiescence = false;
         if (!validResult(move)) throw new Error('Incomplete engine result.');
@@ -360,7 +306,8 @@ export function createQualityStore(options = {}) {
     if (db) return Promise.resolve(db);
     opening ??= (async () => {
       const factory = 'indexedDB' in options ? options.indexedDB : globalThis.indexedDB;
-      const opened = await openCache(factory, options.databaseName ?? 'pocket-chess-move-quality');
+      const opened = await openDatabase(factory, options.databaseName ?? 'pocket-chess-move-quality',
+        cache => cache.createObjectStore('games'), 'Move analysis storage is busy.');
       if (closed) { opened.close(); return undefined; }
       let changed = false;
       opened.onversionchange = () => {

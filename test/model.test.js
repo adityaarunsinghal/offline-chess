@@ -401,7 +401,7 @@ test('every import failure is a plain sentence that names the problem and what t
     mutate(data);
     return JSON.stringify(data);
   };
-  const notABackup = 'This is not an Offline Chess backup. Choose the .json file saved by Export backup.';
+  const notABackup = 'This is not an Offline Chess backup. Choose the .json file saved by Device backup → Export.';
   const unedited = ' Choose a backup file that has not been edited.';
   const cases = [
     ['[Event "Offline Chess practice"]\n[Site "Local"]\n\n1. e4 e5 *\n', notABackup],

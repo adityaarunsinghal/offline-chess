@@ -1,4 +1,5 @@
 import { Chess } from 'chess.js';
+import { openDatabase, runTransaction } from './database.js';
 import { LEVELS } from './levels.js';
 import { createPlayClock, includePlayTime } from './play-clock.js';
 
@@ -249,7 +250,7 @@ export function getStats({ games }) {
 // An import failure is always the same pair of plain sentences: what is wrong with the
 // file, then what to choose instead. Parser and library messages never reach the page.
 const IMPORT_FAILED = 'Could not import this backup. ';
-const NOT_A_BACKUP = 'This is not an Offline Chess backup. Choose the .json file saved by Export backup.';
+const NOT_A_BACKUP = 'This is not an Offline Chess backup. Choose the .json file saved by Device backup → Export.';
 const CHOOSE_UNEDITED = 'Choose a backup file that has not been edited.';
 
 class BackupProblem extends Error {}
@@ -473,76 +474,52 @@ function applyChange(current, change) {
   });
 }
 
-function openDatabase(factory, name) {
-  return new Promise((resolve, reject) => {
-    const request = factory.open(name, 1);
-    request.onupgradeneeded = () => {
-      request.result.createObjectStore('session');
-      request.result.createObjectStore('archive', { autoIncrement: true });
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
+// Promise.all observes each queued write before requesting the next one. If a write
+// throws synchronously, iteration stops and the earlier requests can safely roll back.
+function* batchWrites(records, write) {
+  for (const record of records) yield write(record);
 }
 
 // IndexedDB serializes overlapping read/write transactions across tabs. The active
 // position, archive append and revision all commit together or all roll back.
 function transact(db, cached, modify, samples = []) {
-  return new Promise((resolve, reject) => {
-    const mode = modify || samples.length ? 'readwrite' : 'readonly';
-    const tx = db.transaction(['session', 'archive'], mode, { durability: 'strict' });
+  const mode = modify || samples.length ? 'readwrite' : 'readonly';
+  const tx = db.transaction(['session', 'archive'], mode, { durability: 'strict' });
+  return runTransaction(tx, async () => {
     const session = tx.objectStore('session');
     const archive = tx.objectStore('archive');
-    let result;
-    let operationError;
-    tx.oncomplete = () => resolve(result);
-    tx.onabort = () => reject(operationError ?? tx.error ?? new Error('The browser interrupted the save. Try again.'));
-    const read = session.get('current');
-    read.onsuccess = () => {
-      const meta = read.result ?? { revision: 0, archiveRevision: 0, active: null };
-      function useGames(games) {
-        try {
-          if (meta.clockWindows) {
-            meta.clockWindows.forEach(Object.freeze);
-            Object.freeze(meta.clockWindows);
-          }
-          const stored = Object.freeze({ ...meta, active: freezeGame(meta.active), games });
-          const current = includePlayTime(stored, samples);
-          const change = modify?.(current);
-          result = applyChange(current, change);
-          if (!change && stored === current) return;
-          if (change?.summaries) {
-            // Each summary overwrites its own game in place, so the archive keeps its order.
-            const readKeys = archive.getAllKeys();
-            readKeys.onsuccess = () => {
-              try {
-                requireValue(readKeys.result.length === games.length, 'Saved games changed while they were being updated. Try again.');
-                for (const [index, summary] of change.summaries) archive.put(summary, readKeys.result[index]);
-              } catch (error) {
-                operationError = error;
-                tx.abort();
-              }
-            };
-          } else if (change?.replaceGames) {
-            archive.clear();
-            for (const game of change.replaceGames) archive.add(game);
-          } else if (change?.finished) {
-            archive.add(change.finished);
-          }
-          const { revision, archiveRevision, active, clockGeneration, clockWindows } = result;
-          session.put({ revision, archiveRevision, active, clockGeneration, clockWindows }, 'current');
-        } catch (error) {
-          operationError = error;
-          tx.abort();
-        }
-      }
-      if (meta.archiveRevision === cached.archiveRevision) {
-        useGames(cached.games);
-      } else {
-        const readArchive = archive.getAll();
-        readArchive.onsuccess = () => useGames(Object.freeze(readArchive.result.map(freezeGame)));
-      }
-    };
+    const meta = await session.get('current') ?? { revision: 0, archiveRevision: 0, active: null };
+    const games = meta.archiveRevision === cached.archiveRevision
+      ? cached.games : Object.freeze((await archive.getAll()).map(freezeGame));
+    if (meta.clockWindows) {
+      meta.clockWindows.forEach(Object.freeze);
+      Object.freeze(meta.clockWindows);
+    }
+    const stored = Object.freeze({ ...meta, active: freezeGame(meta.active), games });
+    const current = includePlayTime(stored, samples);
+    const change = modify?.(current);
+    const result = applyChange(current, change);
+    if (!change && stored === current) return result;
+
+    if (change?.summaries) {
+      // Each summary overwrites its own game in place, so the archive keeps its order.
+      const keys = await archive.getAllKeys();
+      requireValue(keys.length === games.length, 'Saved games changed while they were being updated. Try again.');
+      await Promise.all(batchWrites(change.summaries, ([index, summary]) => archive.put(summary, keys[index])));
+    } else if (change?.replaceGames) {
+      await archive.clear();
+      await Promise.all(batchWrites(change.replaceGames, game => archive.add(game)));
+    } else if (change?.finished) {
+      await archive.add(change.finished);
+    }
+    const { revision, archiveRevision, active, clockGeneration, clockWindows } = result;
+    await session.put({ revision, archiveRevision, active, clockGeneration, clockWindows }, 'current');
+    return result;
+  }).catch(error => {
+    if (error.name === 'AbortError' && !tx.error) {
+      throw new Error('The browser interrupted the save. Try again.', { cause: error });
+    }
+    throw error;
   });
 }
 
@@ -588,7 +565,10 @@ export async function openGameStore(options = {}) {
   try {
     const factory = 'indexedDB' in options ? options.indexedDB : globalThis.indexedDB;
     if (!factory) throw new Error('IndexedDB unavailable');
-    db = await openDatabase(factory, name);
+    db = await openDatabase(factory, name, database => {
+      database.createObjectStore('session');
+      database.createObjectStore('archive', { autoIncrement: true });
+    });
     state = await transact(db, state);
   } catch {
     db?.close();

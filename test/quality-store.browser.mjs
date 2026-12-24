@@ -77,13 +77,15 @@ test('review priority, foreground cancellation, reload, exact input/side keys an
   await page.evaluate(() => { quality.setGames([white, black]); quality.prioritize(white); quality.setActive(true); });
   await page.waitForFunction(() => quality.summary().status === 'complete');
   const resumed = await page.evaluate(() => ({
-    played: calls.map(c => c.played), historyBeforeNf3Back: calls[0].position.history.length,
-    historyAfterPawnMoves: calls[2].position.history.length, summary: quality.summary(),
+    played: calls.map(c => c.played), historyBeforeNf3Back: calls[0].position.historyMoves,
+    historyAfterPawnMoves: calls[2].position.historyMoves,
+    historyStartsAtD6: calls[2].position.historyFen === calls[2].position.fen, summary: quality.summary(),
     blackResults: black.moves.map((_uci, i) => quality.moveAt(black, i)?.category ?? null),
   }));
   assert.deepEqual(resumed.played, ['f3g1', 'e2e4', 'f1c4', 'a7a6', 'd7d5']);
-  assert.equal(resumed.historyBeforeNf3Back, 2);
-  assert.equal(resumed.historyAfterPawnMoves, 0);
+  assert.deepEqual(resumed.historyBeforeNf3Back, ['g1f3', 'g8f6']);
+  assert.deepEqual(resumed.historyAfterPawnMoves, []);
+  assert.equal(resumed.historyStartsAtD6, true);
   assert.deepEqual(resumed.blackResults, [null, 'ok', null, 'ok', null]);
   assert.deepEqual(resumed.summary, { best: 1, great: 1, ok: 2, good: 0, miss: 1, forced: 1, decisions: 5,
     analyzed: 6, total: 6, unavailable: 0, earlier: 0, pending: 0, status: 'complete', warning: '' });
@@ -129,6 +131,33 @@ test('unfinished, failed and uncommitted moves stay out of totals until a succes
   await page.evaluate(() => { IDBObjectStore.prototype.put = originalPut; quality.retry(); });
   await page.waitForFunction(() => quality.summary().status === 'complete');
   assert.deepEqual(await page.evaluate(() => [quality.summary().analyzed, quality.summary().warning]), [6, '']);
+});
+
+test('a blocked cache open reports busy and closes its connection when the blocker leaves', async t => {
+  const { page } = await session(t);
+  await page.evaluate(async () => {
+    const name = 'review-blocked-open';
+    const request = indexedDB.open(name, 1);
+    window.blocker = await new Promise(resolve => { request.onsuccess = () => resolve(request.result); });
+    // Request an upgrade through the supplied factory so the held connection blocks the real open.
+    const factory = { open(database, version) {
+      window.openArgs = [database, version];
+      return indexedDB.open(database, version + 1);
+    } };
+    window.blockedStore = createQualityStore({ indexedDB: factory, databaseName: name });
+    blockedStore.storageUse().catch(error => { window.busyMessage = error.message; });
+  });
+  await page.waitForFunction(() => window.busyMessage);
+  assert.deepEqual(await page.evaluate(() => [openArgs, busyMessage]),
+    [['review-blocked-open', 1], 'Move analysis storage is busy.']);
+  await page.evaluate(() => {
+    blocker.close();
+    const request = indexedDB.deleteDatabase('review-blocked-open');
+    request.onblocked = () => { window.deleted = 'blocked'; };
+    request.onsuccess = () => { window.deleted = 'deleted'; };
+  });
+  await page.waitForFunction(() => window.deleted);
+  assert.equal(await page.evaluate(() => deleted), 'deleted');
 });
 
 test('overlapping cache writers adopt the committed prefix, and a fresh store reuses every move', async t => {
@@ -212,8 +241,10 @@ test('a legacy archive and a live Undo reach the real local evaluator through ve
     [0, 3, 'Qh4#']);
 });
 
-test('results saved by an earlier review method are reviewed again and removed', async t => {
+test('the earlier review is removed only when the final current move commits, including after an abort', async t => {
   const { page } = await session(t);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
   const receipt = await page.evaluate(async () => {
     const { QUALITY_VERSION } = await import('/src/quality-engine.js');
     const databaseName = 'review-method-change';
@@ -233,24 +264,54 @@ test('results saved by an earlier review method are reviewed again and removed',
       tx.oncomplete = () => resolve(read?.result);
       tx.onabort = () => reject(tx.error);
     });
-    await transaction('readwrite', store => { store.put(stale, JSON.stringify([earlier, white.id, 'w', white.moves.join(' ')])); });
+    const key = method => JSON.stringify([method, white.id, 'w', white.moves.join(' ')]);
+    const splitMethod = 'garbo-review-4-adaptive4-lines-win3-10';
+    await transaction('readwrite', store => {
+      store.put(stale, key(earlier));
+      store.put([{ ...stale[0], category: 'great' }, { ...stale[1], category: 'ok' }],
+        JSON.stringify([splitMethod, black.id, 'b', black.moves.join(' ')]));
+    });
     const store = createQualityStore({ databaseName, createEngine: mockEngine });
+    // If the player removes moves before Stats opens, preserve the categories saved by 1.12.
+    const [splitCounts] = await store.reviewCounts([black]);
+    await store.forget([black]);
     store.setGames([white]);
-    const complete = new Promise(resolve => {
+    const waitForStatus = status => new Promise(resolve => {
       const unsubscribe = store.subscribe(() => {
-        if (store.summary().status === 'complete') { unsubscribe(); resolve(); }
+        if (store.summary().status === status) { unsubscribe(); resolve(); }
       });
     });
+    // Abort after the final put and the obsolete-key delete both report success.
+    const originalDelete = IDBObjectStore.prototype.delete;
+    IDBObjectStore.prototype.delete = function (...args) {
+      const deletion = originalDelete.apply(this, args);
+      if (args[0] === key(earlier)) deletion.addEventListener('success', () => this.transaction.abort());
+      return deletion;
+    };
     store.setActive(true);
-    await complete;
+    await waitForStatus('error');
+    IDBObjectStore.prototype.delete = originalDelete;
+    const interrupted = {
+      published: store.summary().analyzed,
+      saved: (await transaction('readonly', games => games.get(key(QUALITY_VERSION)))).length,
+      earlier: (await transaction('readonly', games => games.get(key(earlier)))).length,
+      counts: await store.reviewCounts([white]),
+    };
+    store.retry();
+    await waitForStatus('complete');
     const { best, great, ok, good, miss, forced } = store.summary();
     store.close();
     const versions = (await transaction('readonly', games => games.getAllKeys())).map(key => JSON.parse(key)[0]);
     db.close();
-    return { earlier, current: QUALITY_VERSION, reviewed: calls.map(call => call.played), counts: { best, great, ok, good, miss, forced }, versions };
+    return { earlier, current: QUALITY_VERSION, splitMethod, splitCounts, interrupted,
+      reviewed: calls.map(call => call.played), counts: { best, great, ok, good, miss, forced }, versions };
   });
+  assert.deepEqual(errors, []);
+  assert.deepEqual(receipt.splitCounts, { method: receipt.splitMethod, best: 0, great: 1, ok: 1, miss: 0, forced: 0 });
+  const { published, saved, earlier, counts } = receipt.interrupted;
+  assert.deepEqual([published, saved, earlier, counts[0].method, counts[0].miss], [3, 3, 4, receipt.earlier, 4]);
   assert.notEqual(receipt.current, receipt.earlier);
-  assert.deepEqual(receipt.reviewed, ['g1f3', 'f3g1', 'e2e4', 'f1c4']);
+  assert.deepEqual(receipt.reviewed, ['g1f3', 'f3g1', 'e2e4', 'f1c4', 'f1c4']);
   assert.deepEqual(receipt.counts, { best: 1, great: 1, ok: 0, good: 0, miss: 1, forced: 1 });
   assert.deepEqual(receipt.versions, [receipt.current]);
 });
