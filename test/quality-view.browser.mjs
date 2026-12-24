@@ -4,6 +4,7 @@ import test from 'node:test';
 import { chromium } from '@playwright/test';
 import { Chess } from 'chess.js';
 import { preview } from 'vite';
+import { QUALITY_VERSION } from '../src/quality-engine.js';
 
 const level = { id: 'casual', name: 'Casual', rating: 850 };
 const mate = ['f2f3', 'e7e5', 'g2g4', 'd8h4'];
@@ -82,8 +83,9 @@ test('Stats and Game review rate archived player choices, retain replay during u
   const coverage = node => node.locator('.pc-quality-coverage');
   const action = name => page.getByRole('button', { name, exact: true });
   await stats.getByText('Finish a game with a move of your own to see your results.').waitFor();
-  assert.deepEqual(await counts(stats), ['—', '—', '—']);
-  assert.deepEqual(await shares(), ['', '', '']);
+  assert.deepEqual(await stats.locator('.pc-quality-label').allTextContents(), ['Best', 'Great', 'OK', 'Misses']);
+  assert.deepEqual(await counts(stats), ['—', '—', '—', '—']);
+  assert.deepEqual(await shares(), ['', '', '', '']);
   await page.locator('#backup-file').setInputFiles({
     name: 'review.json', mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify({ format: 'pocket-chess', version: 1, active: null, games })),
@@ -91,7 +93,7 @@ test('Stats and Game review rate archived player choices, retain replay during u
   await dialog.getByRole('button', { name: 'Import backup' }).click();
   await page.waitForFunction(() => Boolean(window.takeReview));
   assert.match(await coverage(stats).textContent(), /0 \/ 7 of your moves analyzed.*7 pending/);
-  assert.deepEqual(await counts(stats), ['—', '—', '—']);
+  assert.deepEqual(await counts(stats), ['—', '—', '—', '—']);
 
   await page.locator('#board-tab').click();
   await page.waitForFunction(() => !window.takeReview);
@@ -115,6 +117,8 @@ test('Stats and Game review rate archived player choices, retain replay during u
   assert.equal(await choices.isVisible(), false);
   await review.locator('summary').click();
   await review.getByText('Only your moves with at least two legal options count.').waitFor();
+  await review.getByText(/Great gives up less than 3 percentage points.*OK gives up 3 to under 10 points/).waitFor();
+  assert.equal(await review.getByText(/Good is a rating from before/).isVisible(), false);
   const originalScroll = await page.evaluate(() => {
     window.chosen = document.querySelector('[aria-current="step"]');
     window.reviewBoard = document.querySelector('.pc-replay-board');
@@ -225,6 +229,43 @@ test('Stats and Game review rate archived player choices, retain replay during u
   assert.deepEqual((await counts(stats)).map(Number), totals);
   assert.equal(await page.evaluate(() => window.reviewRequests), 0);
   t.diagnostic('Selected 2. g4 was a miss. The local engine preferred ' + bestSan + '. Six decisions contributed to the percentages.');
+});
+
+test('Stats counts historical Good decisions alongside Great and OK and identifies their original rating', async t => {
+  const server = await preview({ logLevel: 'error', preview: { host: '127.0.0.1', port: 0 } });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 640 }, locale: 'en-US' });
+  await page.goto(server.resolvedUrls.local[0] + '#stats');
+  const stats = page.locator('#stats-quality');
+  const summary = { playerColor: 'w', level, opening: ['e2e4'], reason: 'resignation', result: 'loss' };
+  const older = { ...summary, id: 'older', startedAt: 1000, endedAt: 2000, plies: 8,
+    review: { method: 'garbo-review-3-adaptive4-lines-win10', best: 0, good: 2, miss: 1, forced: 1 } };
+  const current = { ...summary, id: 'current', startedAt: 3000, endedAt: 4000, plies: 16,
+    review: { method: QUALITY_VERSION, best: 1, great: 3, ok: 2, miss: 1, forced: 1 } };
+  async function importGames(games) {
+    await page.locator('#backup-file').setInputFiles({
+      name: 'summaries.json', mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ format: 'pocket-chess', version: 4, active: null, games })),
+    });
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: 'Import backup' }).click();
+    await dialog.waitFor({ state: 'hidden' });
+  }
+  await importGames([older, current]);
+  await stats.getByText(/12 \/ 12 of your moves analyzed · 2 forced moves excluded/).waitFor();
+  assert.deepEqual(await stats.locator('.pc-quality-label').allTextContents(), ['Best', 'Great', 'OK', 'Misses', 'Good (older)']);
+  assert.deepEqual(await stats.locator('.pc-quality-count').allTextContents(), ['1', '3', '2', '2', '2']);
+  assert.deepEqual((await stats.locator('.pc-quality-share').allTextContents()).map(s => s.trim()), ['10%', '30%', '20%', '20%', '20%']);
+  await stats.locator('summary').click();
+  await stats.getByText('Good is a rating from before Great and OK were introduced.').waitFor();
+  assert.ok(await stats.evaluate(node => node.scrollWidth <= node.clientWidth), 'the mixed summary fits at 320 px');
+
+  await importGames([current]);
+  await stats.getByText(/8 \/ 8 of your moves analyzed · 1 forced move excluded/).waitFor();
+  assert.deepEqual(await stats.locator('.pc-quality-label').allTextContents(), ['Best', 'Great', 'OK', 'Misses']);
+  assert.equal(await stats.getByText(/Good is a rating from before/).isVisible(), false);
 });
 
 test('Black can replay a missed checkmate from the last ply and return to the recorded game', async t => {

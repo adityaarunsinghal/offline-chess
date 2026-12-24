@@ -1,6 +1,6 @@
 import { periodDays, periodOptions, setDisabledStates } from './insights.js';
 import { readPreference, savePreference } from './play-settings.js';
-import { getStats, openingMoves, PLACEMENT_GAMES, playerMoveCount, replayGame, STARTING_RATING } from './model.js';
+import { getStats, openingMoves, PLACEMENT_GAMES, playerMoveCount, replayGame, REVIEW_KINDS, STARTING_RATING } from './model.js';
 
 const DAY = 86_400_000;
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -33,11 +33,15 @@ const groups = {
   },
   'Move quality': {
     best: ['Best moves', 'Your top-rated moves, including ties.', 'moves'],
-    good: ['Good moves', 'Your moves rated Good.', 'moves'],
+    great: ['Great moves', 'Your moves rated Great.', 'moves'],
+    ok: ['OK moves', 'Your moves rated OK.', 'moves'],
+    good: ['Good moves (older)', 'Moves rated Good before Great and OK were introduced.', 'moves'],
     miss: ['Misses', 'Your moves rated Miss.', 'moves'],
     forced: ['Forced moves', 'Moves with only one legal choice.', 'moves'],
     bestRate: ['Best move rate', 'Best moves divided by analyzed moves with a choice.', '%'],
-    goodRate: ['Good move rate', 'Good moves divided by analyzed moves with a choice.', '%'],
+    greatRate: ['Great move rate', 'Great moves divided by analyzed choices from reviews that use Great and OK.', '%'],
+    okRate: ['OK move rate', 'OK moves divided by analyzed choices from reviews that use Great and OK.', '%'],
+    goodRate: ['Good move rate (older)', 'Good moves divided by analyzed choices from reviews that used Good.', '%'],
     missRate: ['Miss rate', 'Misses divided by analyzed moves with a choice.', '%'],
     coverage: ['Analysis coverage', 'Analyzed player moves divided by all your moves.', '%'],
   },
@@ -48,8 +52,14 @@ export const trendMetrics = Object.keys(metrics);
 const trendStatistic = { key: 'trend-statistic', options: Object.entries(metrics), defaultValue: 'rating' };
 const trendPeriod = { key: 'trend-period', options: periodOptions, defaultValue: '30' };
 const snapshotMetrics = new Set(['rating', 'peak', 'streak', 'bestStreak', 'placement']);
-const qualityKeys = ['best', 'good', 'miss', 'forced'];
+const qualityKeys = [...REVIEW_KINDS, 'good'];
 const qualityMetrics = new Set(Object.keys(groups['Move quality']));
+const splitMetrics = new Set(['great', 'ok', 'greatRate', 'okRate']);
+const historicalMetrics = new Set(['good', 'goodRate']);
+
+function usedGood(game) {
+  return game.review && Object.hasOwn(game.review, 'good');
+}
 
 // Day numbers represent local calendar dates. Advancing a day works across DST.
 function dayNumber(time) {
@@ -82,7 +92,8 @@ function chronologicalArchive(games) {
 function emptyBucket(start, end) {
   return {
     start, end, games: 0, wins: 0, draws: 0, losses: 0, change: 0, moves: 0, activeDays: 0,
-    best: 0, good: 0, miss: 0, forced: 0, analyzed: 0, decisions: 0,
+    best: 0, great: 0, ok: 0, good: 0, miss: 0, forced: 0, analyzed: 0, decisions: 0,
+    earlierAnalyzed: 0, earlierDecisions: 0,
   };
 }
 
@@ -136,8 +147,17 @@ function measure(bucket, metric, lastGame) {
   if (metric === 'movesPerGame') return bucket.games ? bucket.moves / bucket.games : null;
   if (metric === 'coverage') return bucket.moves ? 100 * bucket.analyzed / bucket.moves : null;
   if (qualityMetrics.has(metric)) {
-    if (metric.endsWith('Rate')) return bucket.decisions ? 100 * bucket[metric.slice(0, -4)] / bucket.decisions : null;
-    return bucket.analyzed ? bucket[metric] : null;
+    let { analyzed, decisions } = bucket;
+    if (historicalMetrics.has(metric)) {
+      analyzed = bucket.earlierAnalyzed;
+      decisions = bucket.earlierDecisions;
+    } else if (splitMetrics.has(metric)) {
+      decisions -= bucket.earlierDecisions;
+      // If there were no earlier Good moves, even an older review gives an exact zero count.
+      if (bucket.good) analyzed -= bucket.earlierAnalyzed;
+    }
+    if (metric.endsWith('Rate')) return decisions ? 100 * bucket[metric.slice(0, -4)] / decisions : null;
+    return analyzed ? bucket[metric] : null;
   }
   return bucket[metric];
 }
@@ -171,6 +191,10 @@ function aggregate(entries, {
           for (const key of qualityKeys) bucket[key] += summary[key];
           bucket.analyzed += summary.analyzed;
           bucket.decisions += summary.decisions;
+          if (usedGood(entry.game)) {
+            bucket.earlierAnalyzed += summary.analyzed;
+            bucket.earlierDecisions += summary.decisions;
+          }
           warning ||= summary.warning || '';
         }
       }
@@ -315,6 +339,14 @@ function formatValue(value, metric) {
 function unknownReason(metric, bucket) {
   if (!bucket.games) return 'No completed games';
   if (!bucket.moves) return 'No player moves';
+  if (splitMetrics.has(metric) && bucket.earlierAnalyzed) {
+    return metric.endsWith('Rate') ? 'No analyzed choices from reviews that use Great and OK'
+      : 'Earlier Good moves have no Great or OK rating';
+  }
+  if (historicalMetrics.has(metric)) {
+    if (!bucket.earlierAnalyzed) return 'No moves rated with the earlier method';
+    if (!bucket.earlierDecisions) return 'Only forced moves in the earlier reviews';
+  }
   if (metric.endsWith('Rate') && bucket.analyzed && !bucket.decisions) return 'Only forced moves analyzed';
   return 'No moves analyzed';
 }
@@ -423,6 +455,10 @@ function drawGraph(chart, trend, initialIndex, filtered, onSelect) {
     note.textContent = qualityMetrics.has(metric) && bucket.moves
       ? count(bucket.analyzed, 'move') + ' analyzed of ' + numbers.format(bucket.moves)
       : count(bucket.games, filtered ? 'matching game' : 'completed game');
+    if (historicalMetrics.has(metric)) note.textContent = count(bucket.earlierDecisions, 'choice') + ' in earlier reviews';
+    if (splitMetrics.has(metric) && bucket.earlierAnalyzed && bucket.analyzed > bucket.earlierAnalyzed) {
+      note.textContent = count(bucket.decisions - bucket.earlierDecisions, 'choice') + ' rated with Great and OK';
+    }
     if (bucket.value === null) note.textContent = unknownReason(metric, bucket);
     if (filtered && !bucket.games) note.textContent = 'No matching games';
     plot.setAttribute('aria-valuenow', String(byGame ? bucket.end : active + 1));
@@ -460,16 +496,27 @@ export function renderTrends(container, state, qualityStore) {
   const metricField = selectField('Statistic', key => {
     metric = key;
     savePreference(trendStatistic, key);
+    refreshMetrics();
     render();
   });
-  for (const [label, items] of Object.entries(groups)) {
-    const group = element('optgroup');
-    group.label = label;
-    for (const [key, [name]] of Object.entries(items)) group.append(option(key, name));
-    metricField.control.append(group);
+  let hasEarlierReviews = state.games.some(usedGood), showsHistorical;
+  function refreshMetrics() {
+    const includeHistorical = hasEarlierReviews || historicalMetrics.has(metric);
+    if (showsHistorical === includeHistorical) return;
+    showsHistorical = includeHistorical;
+    metricField.control.replaceChildren();
+    for (const [label, items] of Object.entries(groups)) {
+      const group = element('optgroup');
+      group.label = label;
+      for (const [key, [name]] of Object.entries(items)) {
+        if (includeHistorical || !historicalMetrics.has(key)) group.append(option(key, name));
+      }
+      metricField.control.append(group);
+    }
+    metricField.control.value = metric;
+    metricField.syncLabel();
   }
-  metricField.control.value = metric;
-  metricField.syncLabel();
+  refreshMetrics();
   function resetPosition() {
     selectedPosition = null;
     render();
@@ -569,12 +616,21 @@ export function renderTrends(container, state, qualityStore) {
     if (allRecord && activeFilters) definition.textContent += ' Game filters do not apply.';
     if (!entries.length || (!trend.games && !allRecord) || trend.buckets.every(point => point.value === null)) {
       const noMatches = !trend.games;
-      const title = !entries.length ? 'No completed games yet' : noMatches ? 'No games in this selection'
+      let title = !entries.length ? 'No completed games yet' : noMatches ? 'No games in this selection'
         : !trend.moves ? 'No player moves' : trend.analyzed ? 'No analyzed choices' : 'No moves analyzed yet';
-      const detail = !entries.length ? 'Finish a game to start your history.' : noMatches
+      let detail = !entries.length ? 'Finish a game to start your history.' : noMatches
         ? 'Try a different ' + (byGame ? 'game range' : 'date range') + (allRecord || !activeFilters ? '.' : ' or game filter.')
         : !trend.moves ? 'These games ended before your first move.' : trend.analyzed
           ? 'The analyzed moves were forced.' : trend.warning ? '' : 'This graph fills in as your archived moves are analyzed.';
+      if (splitMetrics.has(metric) && trend.buckets.some(bucket => bucket.earlierAnalyzed)) {
+        title = 'Great and OK unavailable';
+        detail = metric.endsWith('Rate') ? 'This selection has no analyzed choices from reviews that use Great and OK.'
+          : 'Earlier reviews saved Good as a single count.';
+      } else if (historicalMetrics.has(metric) && trend.moves) {
+        title = 'No earlier Good ratings';
+        detail = trend.buckets.some(bucket => bucket.earlierAnalyzed)
+          ? 'The earlier reviews contain only forced moves.' : 'This selection has no moves rated with the earlier method.';
+      }
       chart.replaceChildren(element('div', 'pc-trend-empty'));
       chart.firstChild.append(element('h3', 'pc-insights-heading', title), element('p', 'pc-insights-note', detail));
       return;
@@ -598,6 +654,8 @@ export function renderTrends(container, state, qualityStore) {
     if (!archiveChanged && !qualityMetrics.has(metric)) return;
     if (archiveChanged) {
       entries = chronologicalArchive(nextState.games);
+      hasEarlierReviews = nextState.games.some(usedGood);
+      refreshMetrics();
       availableOptions = null;
       if (filterBox.open || Object.values(filters).some(Boolean)) refreshOptions();
     }

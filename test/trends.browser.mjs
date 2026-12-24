@@ -32,6 +32,21 @@ test('Trends opens from Stats, exposes dates, and fits archived names and contro
   const trendsButton = page.getByRole('button', { name: 'Trends', exact: true });
   await trendsButton.tap();
   await page.getByText('No completed games yet', { exact: true }).waitFor();
+  const statistic = page.getByLabel('Statistic', { exact: true });
+  assert.equal(await statistic.locator('option[value="goodRate"]').count(), 0);
+  for (const saved of ['good', 'goodRate']) {
+    await page.evaluate(metric => localStorage.setItem('pocket-chess-trend-statistic', metric), saved);
+    await page.reload();
+    await trendsButton.tap();
+    assert.equal(await statistic.inputValue(), saved);
+    assert.match(await page.locator('.pc-trend-selected').first().textContent(), /Good.*\(older\)/);
+  }
+  await statistic.selectOption('greatRate');
+  assert.equal(await statistic.locator('option[value="goodRate"]').count(), 0);
+  await page.reload();
+  await trendsButton.tap();
+  assert.equal(await statistic.inputValue(), 'greatRate');
+  await statistic.selectOption('rating');
   await page.locator('#close-dialog').tap();
   await page.locator('#backup-file').setInputFiles({
     name: 'trends-fixture.json', mimeType: 'application/json',
@@ -40,7 +55,6 @@ test('Trends opens from Stats, exposes dates, and fits archived names and contro
   await page.getByRole('dialog').getByRole('button', { name: 'Import backup' }).tap();
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
   await trendsButton.tap();
-  const statistic = page.getByLabel('Statistic', { exact: true });
   assert.equal(await statistic.inputValue(), 'rating');
   await page.getByRole('button', { name: '7 days', exact: true }).tap();
   const plot = page.getByRole('slider');

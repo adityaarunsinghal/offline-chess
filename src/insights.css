@@ -389,7 +389,7 @@
   color: var(--muted, #485c72);
 }
 .pc-move-rating[data-rating="best"] { color: var(--cobalt-dark, #173e97); border-color: currentColor; }
-.pc-move-rating[data-rating="good"] { color: var(--cobalt-dark, #173e97); }
+.pc-move-rating[data-rating="great"] { color: var(--cobalt-dark, #173e97); }
 .pc-move-rating[data-rating="miss"] { color: #fff; background: var(--miss, #9d321f); border-color: var(--miss, #9d321f); }
 .pc-move-rating[data-rating="pending"] { border-style: dashed; border-color: currentColor; }
 .pc-move-choice[aria-current="step"] .pc-move-rating { color: #fff; }

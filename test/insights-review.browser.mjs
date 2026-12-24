@@ -63,12 +63,12 @@ async function reviewFixture(t, viewport) {
             return { category, bestMove: 'c7c5', bestSan: 'c5', reason: 'score', lossCp: 120,
               playedLine: ['e7e5', 'g1f3', 'b8c6'], bestLine: ['c7c5', 'g1f3', 'd7d6'] };
           }
-          return category ? { category, bestSan: 'Nf3' } : null;
+          return category ? { category, bestSan: ply === 2 ? 'Bc4' : 'Nf3' } : null;
         },
         summary() {
-          const stats = { best: 0, good: 0, miss: 0, forced: 0, total, warning: '', status: 'running' };
+          const stats = { best: 0, great: 0, ok: 0, good: 0, miss: 0, forced: 0, total, warning: '', status: 'running' };
           for (const category of window.ratings) if (category) stats[category]++;
-          stats.decisions = stats.best + stats.good + stats.miss;
+          stats.decisions = stats.best + stats.great + stats.ok + stats.miss;
           stats.analyzed = stats.decisions + stats.forced;
           stats.pending = total - stats.analyzed;
           return stats;
@@ -128,26 +128,32 @@ test('the Review score sheet marks each of your moves as its rating arrives and 
   await page.evaluate(() => window.rate(['best']));
   assert.deepEqual(await marks.allTextContents(), ['Best', ...new Array(8).fill('···')]);
   await undisturbed();
-  await page.evaluate(() => window.rate([null, 'good', 'miss', 'forced', 'miss', 'best', 'good']));
-  assert.deepEqual(await marks.allTextContents(), ['Best', 'Good', 'Miss', 'Forced', 'Miss', 'Best', 'Good', '···', '···']);
+  await page.evaluate(() => window.rate([null, 'great', 'miss', 'forced', 'miss', 'best', 'ok']));
+  assert.deepEqual(await marks.allTextContents(), ['Best', 'Great', 'Miss', 'Forced', 'Miss', 'Best', 'OK', '···', '···']);
   assert.deepEqual(await marks.evaluateAll(nodes => nodes.map(node => node.dataset.rating)),
-    ['best', 'good', 'miss', 'forced', 'miss', 'best', 'good', 'pending', 'pending']);
+    ['best', 'great', 'miss', 'forced', 'miss', 'best', 'ok', 'pending', 'pending']);
   await undisturbed();
   assert.equal(await page.locator('.pc-selected-quality').textContent(), 'Best move');
+  assert.deepEqual(await announced('White, move 2, Nf3'), ['White, move 2, Nf3', 'Great move']);
+  assert.deepEqual(await announced('White, move 7, Qf3+'), ['White, move 7, Qf3+', 'OK move']);
   assert.deepEqual(await announced('White, move 3, Bc4'), ['White, move 3, Bc4', 'Miss']);
   assert.deepEqual(await announced('White, move 4, Ng5'), ['White, move 4, Ng5', 'Forced move']);
   assert.deepEqual(await announced('White, move 6, Nxf7'), ['White, move 6, Nxf7', 'Captured black pawn Best move']);
   assert.deepEqual(await announced('Black, move 6, Kxf7'), ['Black, move 6, Kxf7', 'Captured white knight']);
   assert.deepEqual(await announced('White, move 9, O-O'), ['White, move 9, O-O', 'Not analyzed yet']);
 
-  // The five states read differently and are drawn differently, so color is never the only cue.
+  // Each state has its own label, including when the board highlights the selected move.
   const drawn = await marks.evaluateAll(nodes => Object.fromEntries(nodes.map(node => {
     const style = getComputedStyle(node);
     const outlined = style.borderTopColor !== 'rgba(0, 0, 0, 0)';
     const filled = style.backgroundColor !== 'rgba(0, 0, 0, 0)';
     return [node.textContent, filled ? 'filled' : outlined ? style.borderTopStyle + ' outline' : 'plain'];
   })));
-  assert.deepEqual(drawn, { Best: 'solid outline', Good: 'plain', Miss: 'filled', Forced: 'plain', '···': 'dashed outline' });
+  assert.deepEqual(drawn, { Best: 'solid outline', Great: 'plain', OK: 'plain', Miss: 'filled', Forced: 'plain', '···': 'dashed outline' });
+  await action('White, move 2, Nf3').click();
+  assert.equal(await page.locator('.pc-selected-quality').textContent(), 'Great move · Consider Bc4');
+  await action('White, move 7, Qf3+').click();
+  assert.equal(await page.locator('.pc-selected-quality').textContent(), 'OK move · Consider Nf3');
 
   // Next miss walks the misses after the current move, then starts again from the first.
   assert.equal(await firstMiss.isEnabled(), true);
@@ -192,9 +198,9 @@ test('the Review score sheet marks each of your moves as its rating arrives and 
   assert.equal(await fits(), true);
 
   // Playing Black, the ratings belong to Black's column. With no move of your own there is nothing to jump to.
-  await page.evaluate(() => { window.openReview('b'); window.rate(['miss', 'good']); });
+  await page.evaluate(() => { window.openReview('b'); window.rate(['miss', 'great']); });
   assert.deepEqual(await page.locator('.pc-move-choice[aria-label^="Black"] .pc-move-rating').allTextContents(),
-    ['Miss', 'Good', ...new Array(7).fill('···')]);
+    ['Miss', 'Great', ...new Array(7).fill('···')]);
   assert.equal(await page.locator('.pc-move-choice[aria-label^="White"] .pc-move-rating').count(), 0);
   await nextMiss.click();
   assert.equal(await caption.textContent(), '1… e5');
@@ -204,7 +210,7 @@ test('the Review score sheet marks each of your moves as its rating arrives and 
   const previewLabel = await page.locator('.pc-replay-board').getAttribute('aria-label');
   await page.evaluate(() => {
     window.previewSquare = document.querySelector('.pc-replay-square[data-square="c5"]');
-    window.rate([null, null, 'good']);
+    window.rate([null, null, 'ok']);
   });
   assert.equal(await caption.textContent(), 'Suggested move · 1… c5');
   assert.equal(await preview.getAttribute('aria-pressed'), 'true');
@@ -257,7 +263,7 @@ test('Miss comparisons replay the selected move, hold its ending, and respect pa
   assert.equal(await focused(page), 'First miss');
 
   await engine.click();
-  await page.evaluate(() => window.rate([null, 'good']));
+  await page.evaluate(() => window.rate([null, 'ok']));
   await page.waitForFunction(() => window.slides.filter(slide => slide.to === 'c5').length >= 2);
   const branches = await page.evaluate(() => window.slides.map(slide => slide.to));
   assert.ok(branches.slice(branches.indexOf('c5')).every(square => square === 'c5'));
@@ -344,7 +350,7 @@ test('Show why loops a possible line while the game cursor stays on the Miss and
   for (const square of ['c5', 'f3', 'd6']) assert.equal(await board.locator('[data-square="' + square + '"] img').count(), 1);
   const selectedBoard = await board.getAttribute('aria-label');
   await page.evaluate(() => {
-    window.rate([null, 'good']);
+    window.rate([null, 'ok']);
     window.refreshReview.setVisible(false);
     window.refreshReview.setVisible(true);
   });
@@ -383,7 +389,7 @@ test('Show why loops a possible line while the game cursor stays on the Miss and
   await played.click();
   await action('Show why').click();
   await action('2… Nc6').click();
-  await page.evaluate(() => window.rate(['good']));
+  await page.evaluate(() => window.rate(['great']));
   assert.equal(await steps.isVisible(), false);
   assert.equal(await action('Show why').isVisible(), false);
   assert.equal(await caption.textContent(), '1… e5');
@@ -596,14 +602,14 @@ test('Game review in the app: ratings agree with the summary, the list fills a d
   const review = page.locator('.pc-replay-quality');
   await review.locator('.pc-quality-coverage').filter({ hasText: '12 / 12 of your moves analyzed' }).waitFor({ timeout: 60_000 });
 
-  // Every one of the player's twelve moves shows one of the four ratings, and the marks add up to the summary.
+  // Every analyzed move shows its rating, and the decisions add up to the summary.
   const marks = await page.locator('.pc-move-rating').allTextContents();
   assert.equal(marks.length, 12);
-  assert.deepEqual(marks.filter(text => !['Best', 'Good', 'Miss', 'Forced'].includes(text)), []);
-  const tally = Object.fromEntries(['best', 'good', 'miss'].map(kind => [kind, 0]));
+  assert.deepEqual(marks.filter(text => !['Best', 'Great', 'OK', 'Miss', 'Forced'].includes(text)), []);
+  const tally = Object.fromEntries(['best', 'great', 'ok', 'miss'].map(kind => [kind, 0]));
   for (const text of marks) if (text !== 'Forced') tally[text.toLowerCase()]++;
   const summary = (await review.locator('.pc-quality-count').allTextContents()).map(Number);
-  assert.deepEqual([tally.best, tally.good, tally.miss], summary);
+  assert.deepEqual([tally.best, tally.great, tally.ok, tally.miss], summary);
   const nextMiss = page.getByRole('button', { name: 'Next miss', exact: true });
   assert.equal(await nextMiss.isDisabled(), tally.miss === 0);
   if (tally.miss) {

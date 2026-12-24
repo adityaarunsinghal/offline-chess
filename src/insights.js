@@ -1,7 +1,7 @@
 import { Chess } from 'chess.js';
 import { gamePgn, getStats, openingMoves, replayGame } from './model.js';
 import { animateMove, stopBoardMotion, trackBoardEffect } from './motion.js';
-import { renderQualitySummary, renderSelectedMoveQuality } from './quality-view.js';
+import { moveRatings, renderQualitySummary, renderSelectedMoveQuality } from './quality-view.js';
 import { getMoveAnimationMs, moveAnimation, readPreference, savePreference, storageKey } from './play-settings.js';
 import { capturedPieceFigure, pieceNames } from './pieces.js';
 import { buildMissReview } from './miss-review.js';
@@ -280,10 +280,8 @@ function classicPiece(color, type) {
 }
 
 // The score sheet shows the short label. Assistive technology hears the longer description.
-const ratingLabels = { best: 'Best', good: 'Good', miss: 'Miss', forced: 'Forced', pending: '···' };
-const ratingDescriptions = {
-  best: 'Best move', good: 'Good move', miss: 'Miss', forced: 'Forced move', pending: 'Not analyzed yet',
-};
+const ratingLabels = { best: 'Best', great: 'Great', ok: 'OK', miss: 'Miss', forced: 'Forced', pending: '···' };
+const ratingDescriptions = { ...moveRatings, pending: 'Not analyzed yet' };
 let replayCount = 0;
 
 export function renderReplay(container, record, pieceUrl = classicPiece, quality) {

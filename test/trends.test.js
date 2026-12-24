@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildTrend, trendMetrics } from '../src/trends.js';
 import { getStats, STARTING_RATING, summarizeGame } from '../src/model.js';
+import { createQualityStore } from '../src/quality-store.js';
+import { QUALITY_VERSION } from '../src/quality-engine.js';
 
 const at = (d, h = 12) => new Date(2026, 11, d, h).getTime();
 const club = { id: 'club', name: 'Club', rating: 1250 };
@@ -43,16 +45,51 @@ test('game metrics honor local midnights and intersect opponent, side, opening a
 test('partial move analysis and forced decisions retain distinct counts, denominators and unknown days', () => {
   const games = [game(at(15)), game(at(16)), game(at(17)), game(at(18), 'loss', 'w', [])];
   const summaries = new Map([
-    [games[1].id, { best: 0, good: 1, miss: 0, forced: 0, analyzed: 1, decisions: 1 }],
-    [games[2].id, { best: 0, good: 0, miss: 0, forced: 2, analyzed: 2, decisions: 0 }],
+    [games[1].id, { best: 0, great: 0, ok: 1, good: 0, miss: 0, forced: 0, analyzed: 1, decisions: 1 }],
+    [games[2].id, { best: 0, great: 0, ok: 0, good: 0, miss: 0, forced: 2, analyzed: 2, decisions: 0 }],
   ]);
   const opts = { days: null, qualityStore: { summary: g => summaries.get(g.id) } };
   const series = metric => buildTrend(games, { ...opts, metric }).buckets.map(b => b.value);
   assert.deepEqual(series('coverage'), [0, 50, 100, null]);
-  assert.deepEqual(series('goodRate'), [null, 100, null, null]);
+  assert.deepEqual(series('okRate'), [null, 100, null, null]);
+  assert.deepEqual(series('greatRate'), [null, 0, null, null]);
   assert.deepEqual(series('bestRate'), [null, 0, null, null]);
   assert.deepEqual(series('miss'), [null, 0, 0, null]);
   assert.deepEqual(series('forced'), [null, 0, 2, null]);
+});
+
+test('mixed reviews use their own choice denominators and preserve unknown Great and OK counts', t => {
+  const moves = ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4', 'f8c5', 'd2d3', 'g8f6', 'b1c3', 'd7d6', 'c1g5'];
+  function retained(time, plies, review) {
+    const finished = { ...game(time, 'loss', 'w', moves.slice(0, plies)), startedAt: time, reason: 'resignation' };
+    return summarizeGame(finished, review);
+  }
+  const earlier = { method: 'garbo-review-3-adaptive4-lines-win10', best: 1, good: 2, miss: 0, forced: 1 };
+  const current = { method: QUALITY_VERSION, best: 1, great: 1, ok: 2, miss: 1, forced: 1 };
+  const games = [
+    retained(at(10), 7, earlier), retained(at(11, 8), 7, earlier), retained(at(11, 18), 11, current),
+    retained(at(12), 3, { ...earlier, good: 0, miss: 1, forced: 0 }),
+  ];
+  const qualityStore = createQualityStore({ indexedDB: null });
+  t.after(() => qualityStore.close());
+  qualityStore.setGames(games);
+  const values = (metric, axis) => buildTrend(games, { metric, axis, days: null, qualityStore }).buckets.map(b => b.value);
+  const expected = {
+    great: [[null, 1, 0], [null, null, 1, 0]],
+    ok: [[null, 2, 0], [null, null, 2, 0]],
+    greatRate: [[null, 20, null], [null, null, 20, null]],
+    okRate: [[null, 40, null], [null, null, 40, null]],
+    good: [[2, 2, 0], [2, 2, null, 0]],
+    goodRate: [[200 / 3, 200 / 3, 0], [200 / 3, 200 / 3, null, 0]],
+    bestRate: [[100 / 3, 25, 50], [100 / 3, 100 / 3, 20, 50]],
+    missRate: [[0, 12.5, 50], [0, 0, 20, 50]],
+    forced: [[1, 2, 0], [1, 1, 1, 0]],
+    coverage: [[100, 100, 100], [100, 100, 100, 100]],
+  };
+  for (const [metric, [byDate, byGame]] of Object.entries(expected)) {
+    assert.deepEqual(values(metric, 'date'), byDate, metric);
+    assert.deepEqual(values(metric, 'game'), byGame, metric);
+  }
 });
 
 test('the calendar spans seasonal clock changes and adapts long archives to a bounded number of periods', () => {
@@ -88,14 +125,14 @@ test('every statistic distinguishes same-day games, including finish-time ties a
   const draw = { ...game(at(20, 9), 'draw', 'b'), id: 'same-time' };
   const loss = game(at(20, 18), 'loss', 'w', []);
   const reviews = new Map([
-    [win.id, { method: 'test', best: 1, good: 0, miss: 0, forced: 0 }],
-    [draw.id, { method: 'test', best: 0, good: 0, miss: 0, forced: 1 }],
+    [win.id, { method: QUALITY_VERSION, best: 1, great: 0, ok: 0, miss: 0, forced: 0 }],
+    [draw.id, { method: QUALITY_VERSION, best: 0, great: 0, ok: 0, miss: 0, forced: 1 }],
   ]);
   const qualityStore = { summary(record) {
     const review = record.review ?? reviews.get(record.id);
     if (!review) return null;
-    const decisions = review.best + review.good + review.miss;
-    return { ...review, decisions, analyzed: decisions + review.forced };
+    const decisions = review.best + review.great + review.ok + review.miss;
+    return { ...review, good: 0, decisions, analyzed: decisions + review.forced };
   } };
   // The archive rates the loss first. Its late finish puts it last on the chart.
   const full = [loss, win, draw];
@@ -108,8 +145,9 @@ test('every statistic distinguishes same-day games, including finish-time ties a
     games: [1, 1, 1], wins: [1, 0, 0], draws: [0, 1, 0], losses: [0, 0, 1],
     winRate: [100, 0, 0], scoreRate: [100, 50, 0], streak: [1, 0, 0], bestStreak: [1, 1, 1],
     activeDays: [1, 1, 1], moves: [2, 1, 0], movesPerGame: [2, 1, 0],
-    best: [1, 0, null], good: [0, 0, null], miss: [0, 0, null], forced: [0, 1, null],
-    bestRate: [100, null, null], goodRate: [0, null, null], missRate: [0, null, null], coverage: [50, 100, null],
+    best: [1, 0, null], great: [0, 0, null], ok: [0, 0, null], good: [null, null, null], miss: [0, 0, null], forced: [0, 1, null],
+    bestRate: [100, null, null], greatRate: [0, null, null], okRate: [0, null, null], goodRate: [null, null, null],
+    missRate: [0, null, null], coverage: [50, 100, null],
   };
   assert.deepEqual(Object.keys(expected).sort(), [...trendMetrics].sort());
   for (const [metric, values] of Object.entries(expected)) {
@@ -140,9 +178,9 @@ test('game windows keep absolute numbers, apply intersecting filters after windo
   const read = [];
   const qualityStore = { summary(record) {
     read.push(record.id);
-    return { best: 0, good: 1, miss: 0, forced: 0, analyzed: 1, decisions: 1, warning: 'Analysis warning' };
+    return { best: 0, great: 1, ok: 0, good: 0, miss: 0, forced: 0, analyzed: 1, decisions: 1, warning: 'Analysis warning' };
   } };
-  const quality = buildTrend(games, { ...options, metric: 'goodRate', qualityStore });
+  const quality = buildTrend(games, { ...options, metric: 'greatRate', qualityStore });
   assert.deepEqual(read, [games[3].id, games[10].id]);
   assert.equal(quality.warning, 'Analysis warning');
   assert.equal(quality.analyzed, 2);

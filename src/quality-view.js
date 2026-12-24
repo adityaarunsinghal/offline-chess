@@ -1,6 +1,7 @@
 import { playerMoveCount } from './model.js';
 
-const categories = [['best', 'Best'], ['good', 'Good'], ['miss', 'Misses']];
+const categories = [['best', 'Best'], ['great', 'Great'], ['ok', 'OK'], ['miss', 'Misses'], ['good', 'Good (older)']];
+export const moveRatings = { best: 'Best move', great: 'Great move', ok: 'OK move', miss: 'Miss', forced: 'Forced move' };
 const percent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 });
 
 function element(tag, className, text) {
@@ -50,8 +51,8 @@ export function renderQualitySummary(container, quality, record) {
     const share = element('span', 'pc-quality-share');
     value.append(count, share);
     cell.append(element('dt', 'pc-quality-label', label), value);
-    metrics.append(cell);
-    return { category, count, share };
+    if (category !== 'good') metrics.append(cell);
+    return { category, cell, count, share };
   });
   const coverage = element('p', 'pc-quality-coverage');
   const warning = element('p', 'pc-quality-warning');
@@ -63,21 +64,30 @@ export function renderQualitySummary(container, quality, record) {
   const method = element('details', 'pc-quality-method');
   const methodTitle = element('summary', 'pc-quality-method-title', 'How moves are rated');
   const methodCopy = element('p', 'pc-quality-method-copy',
-    'Your legal moves are compared at the same depth. Close calls and possible misses get a deeper look when time allows. Best includes ties. A Miss gives up at least 10 points of estimated winning chance, misses a forced mate, or allows an avoidable mate. Other choices are Good.');
+    'Your legal moves are compared at the same depth. Close calls and possible misses get a deeper look when time allows. Best is the highest-rated move, including ties.');
+  const thresholds = element('p', 'pc-quality-method-copy',
+    'Great gives up less than 3 percentage points of estimated winning chance. OK gives up 3 to under 10 points. A Miss gives up 10 or more points, misses a forced mate, or allows an avoidable mate. If only the number of moves until mate changes, the move is Great.');
   const exclusions = element('p', 'pc-quality-method-copy', perGame
     ? 'Only your moves with at least two legal options count.'
     : 'Percentages count analyzed moves where you had a choice.');
   const earlier = element('p', 'pc-quality-method-copy');
-  method.append(methodTitle, methodCopy, exclusions, earlier);
+  const legacy = element('p', 'pc-quality-method-copy', 'Good is a rating from before Great and OK were introduced.'
+    + (perGame ? '' : ' Those moves count toward the total used for every percentage here.'));
+  method.append(methodTitle, methodCopy, thresholds, exclusions, legacy, earlier);
   container.append(title, metrics, coverage, warning, retry, method);
 
   function update() {
     const summary = quality.summary(record);
-    for (const { category, count, share } of cells) {
+    for (const { category, cell, count, share } of cells) {
+      if (category === 'good') {
+        if (!summary.good) { cell.remove(); continue; }
+        if (!cell.parentNode) metrics.append(cell);
+      }
       updateText(count, summary.analyzed ? String(summary[category]) : '—');
       updateText(share, !perGame && summary.decisions ? ' ' + percent.format(summary[category] / summary.decisions) : '');
     }
     updateText(coverage, coverageText(summary, record));
+    legacy.hidden = !summary.good;
     updateText(earlier, summary.earlier ? summary.earlier + (summary.earlier === 1 ? ' of these moves was' : ' of these moves were')
       + ' rated by an earlier version of this method, in games saved without moves, and cannot be rated again.' : '');
     earlier.hidden = !summary.earlier;
@@ -87,8 +97,6 @@ export function renderQualitySummary(container, quality, record) {
   update();
   return update;
 }
-
-const moveRatings = { best: 'Best move', good: 'Good move', miss: 'Miss', forced: 'Forced move' };
 
 export function renderSelectedMoveQuality(container, quality, record, move, result, explanation) {
   let text = 'Select one of your moves.';
@@ -100,7 +108,7 @@ export function renderSelectedMoveQuality(container, quality, record, move, resu
       category = result.category;
       text = moveRatings[category];
       if (category === 'miss' && explanation) text += ' · ' + explanation;
-      else if (category === 'good') text += ' · Consider ' + result.bestSan;
+      else if ((category === 'great' || category === 'ok') && result.bestSan) text += ' · Consider ' + result.bestSan;
       else if (category === 'forced') text += ' · Only legal move';
     } else {
       const summary = quality.summary(record);
