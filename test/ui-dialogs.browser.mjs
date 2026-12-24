@@ -165,24 +165,27 @@ test('switching between Board and Stats leaves one step of history, so one Back 
   assert.equal(page.url(), 'about:blank');
 });
 
-test('game history shows five games per page, newest first, and keeps the keyboard on the pager', async t => {
+test('game history shows three games per page, newest first, and keeps the keyboard on the pager', async t => {
   const page = await openBoard(t);
-  const games = lostGames(12).map((game, index) => ({
+  const games = lostGames(8).map((game, index) => ({
     ...game, level: { ...game.level, name: 'Opponent ' + (index + 1) },
   }));
   await importBackup(page, { games });
   const newestFirst = games.map(game => 'Loss vs ' + game.level.name).reverse();
   const visibleGames = () => page.locator('.game-row strong').allTextContents();
   const position = () => page.locator('.archive-pager span').textContent();
-  assert.deepEqual(await visibleGames(), newestFirst.slice(0, 5));
+  assert.deepEqual(await visibleGames(), newestFirst.slice(0, 3));
+  const method = page.locator('#stats-quality .pc-quality-method');
+  await method.locator('summary').click();
   await page.locator('#next-history').focus();
   await page.keyboard.press('Enter');
   assert.deepEqual([await position(), await focused(page)], ['2 / 3', 'next-history']);
-  assert.deepEqual(await visibleGames(), newestFirst.slice(5, 10));
+  assert.deepEqual(await visibleGames(), newestFirst.slice(3, 6));
+  assert.equal(await method.evaluate(node => node.open), true);
   // Older runs out on the last page, so the keyboard moves to Newer instead of the page body.
   await page.keyboard.press('Enter');
   assert.deepEqual([await position(), await focused(page)], ['3 / 3', 'prev-history']);
-  assert.deepEqual(await visibleGames(), newestFirst.slice(10));
+  assert.deepEqual(await visibleGames(), newestFirst.slice(6));
   assert.equal(await page.locator('#next-history').isDisabled(), true);
   await page.keyboard.press('Enter');
   assert.deepEqual([await position(), await focused(page)], ['2 / 3', 'prev-history']);
@@ -191,8 +194,8 @@ test('game history shows five games per page, newest first, and keeps the keyboa
   assert.equal(await page.locator('#prev-history').isDisabled(), true);
 
   await page.keyboard.press('Enter');
-  await importBackup(page, { games: games.slice(0, 5) });
-  assert.deepEqual(await visibleGames(), newestFirst.slice(-5));
+  await importBackup(page, { games: games.slice(0, 3) });
+  assert.deepEqual(await visibleGames(), newestFirst.slice(-3));
   assert.equal(await page.locator('.archive-pager').count(), 0);
 });
 

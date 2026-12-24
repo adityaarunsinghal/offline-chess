@@ -295,7 +295,7 @@ test('after an update, a record over the limit waits for an answer through reloa
     assert.equal(await question(page).isVisible(), true);
   }
   const handed = await page.evaluate(() => window.handed);
-  assert.match(handed.filename, /^history-until-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z\.json$/);
+  assert.match(handed.filename, /^offline-chess-history-until-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z\.json$/);
   assert.deepEqual(JSON.parse(handed.text).games, games);
   assert.equal(withMoves(await stored(page)), 53);
 
@@ -384,8 +384,8 @@ function statsView(page) {
     const text = selector => document.querySelector(selector).innerText;
     const view = {
       rating: text('.rating-card'), numbers: text('.summary-card'),
-      chart: document.querySelector('.rating-chart').getAttribute('aria-label') + ' ' + document.querySelector('.rating-chart polyline').getAttribute('points'),
-      chartNote: text('.rating-chart + .stat-note'),
+      chart: document.querySelector('#stats-trend-preview').innerHTML,
+      chartTitle: text('#stats-trend-title'),
       tables: [...document.querySelectorAll('.stat-rows')].map(table => table.innerText),
       quality: text('#stats-quality .pc-quality-metrics') + ' | ' + text('#stats-quality .pc-quality-coverage'),
       history: [],
@@ -408,10 +408,12 @@ async function trendsView(page) {
   const view = await page.evaluate(() => {
     const root = document.querySelector('.pc-trends');
     const choose = (control, value) => { control.value = value; control.dispatchEvent(new Event('change')); };
-    root.querySelector('.pc-period-picker button:last-child').click();
+    const originalAxis = root.querySelector('[aria-label="X-axis"] [aria-pressed="true"]');
+    root.querySelector('[aria-label="X-axis"] button:last-child').click();
     root.querySelector('.pc-trend-filters').open = true;
     root.querySelector('.pc-trend-filters').dispatchEvent(new Event('toggle'));
     const [metric, ...filters] = root.querySelectorAll('select');
+    const originalMetric = metric.value;
     const charts = {};
     const capture = name => {
       for (const option of metric.querySelectorAll('option')) {
@@ -426,6 +428,8 @@ async function trendsView(page) {
       capture(filter.getAttribute('aria-label') + ' ' + option.textContent);
       choose(filter, '');
     }
+    choose(metric, originalMetric);
+    originalAxis.click();
     return { statistics: metric.querySelectorAll('option').length, charts };
   });
   await page.locator('#close-dialog').click();

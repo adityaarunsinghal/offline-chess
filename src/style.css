@@ -553,6 +553,7 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .stat-label { color: #e1eaf4; font-size: .8rem; }
 .stat-note { color: var(--muted); }
 .stats-columns { display: grid; grid-template-columns: 1fr 1fr; align-items: start; gap: clamp(22px, 4vw, 60px); margin: 28px 0; }
+.stats-columns > div { min-width: 0; }
 .stats-card { min-width: 0; border-top: 2px solid var(--rule); padding-top: 11px; }
 .stats-card + .stats-card { margin-top: 24px; }
 .stats-card h2 + p { margin-top: 9px; }
@@ -567,11 +568,10 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .game-row strong, .game-row small { display: block; overflow-wrap: anywhere; }
 .game-row small { color: var(--muted); font-size: .79rem; margin-top: 3px; }
 .game-row .button { flex: none; }
-.rating-chart { display: block; width: 100%; height: 68px; margin: 6px 0; color: var(--mark); }
-.rating-chart path { stroke: var(--line); }
-.rating-chart polyline { stroke: var(--mark); }
 .archive-pager { display: flex; align-items: center; justify-content: space-between; font-size: .8rem; gap: 6px; }
 .backup-actions { margin-top: 12px; }
+.device-backup-actions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.device-backup-actions .button { padding-inline: 4px; flex-wrap: wrap; row-gap: 0; }
 
 @media (max-width: 775px) and (min-height: 536px), (max-width: 539px) {
   .masthead { padding-inline: max(12px, env(safe-area-inset-left)) max(9px, env(safe-area-inset-right)); }

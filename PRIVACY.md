@@ -20,7 +20,7 @@ The app contains no advertising, analytics, crash reporting or other third-party
 
 ## Backups and exports
 
-Android's automatic cloud backup is turned off. Export backup writes a timestamped JSON file to the location you pick on Android, or starts a browser download. Share history hands a copy of that file to the app you select in your system share menu. If you choose Google Drive or another cloud service, that service manages your account, storage and upload. Offline Chess does not sign in to that service.
+Android's automatic cloud backup is turned off. Export under Device backup writes a timestamped JSON file to the location you pick on Android, or starts a browser download. Share hands a copy of that file to the app you select in your system share menu. If you choose Google Drive or another cloud service, that service manages your account, storage and upload. Offline Chess does not sign in to that service.
 
 A history backup contains your saved moves, your side, opponent details, recorded times and results, older summaries, and any unfinished game. The app calculates your practice rating from the finished games. A PGN contains the moves and result of one game.
 

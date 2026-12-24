@@ -1,13 +1,22 @@
 /* Leave the sticky title (up to 68px high) and the focus outline clear when tabbing. */
 dialog[data-kind="trends"] { scroll-padding-block-start: 72px; }
 
-.pc-trends {
+.pc-trends, .pc-trend-preview {
   --trend-blue: var(--mark);
   --trend-color-lightness: 34%;
+}
+.pc-trends {
   display: grid;
   gap: .75rem;
 }
-:root[data-theme="dark"] .pc-trends { --trend-color-lightness: 72%; }
+:root[data-theme="dark"] :is(.pc-trends, .pc-trend-preview) { --trend-color-lightness: 72%; }
+.pc-trend-preview { min-width: 0; }
+.pc-preview-scope, .pc-preview-value { color: var(--muted); font-size: .82rem; overflow-wrap: anywhere; }
+.pc-preview-value { margin-block: .25rem .55rem; }
+.pc-preview-value strong { color: var(--ink); font-size: 1rem; }
+.pc-trend-preview .pc-trend-frame { height: 96px; }
+.pc-trend-preview .pc-trend-plot { cursor: default; }
+.pc-trend-preview .pc-trend-key { margin-bottom: 0; }
 .pc-trend-settings {
   display: grid;
   gap: .7rem;

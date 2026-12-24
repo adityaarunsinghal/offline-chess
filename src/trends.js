@@ -223,14 +223,18 @@ function aggregate(entries, {
 
 const orderedArchives = new WeakMap();
 
-export function buildTrend(games, options) {
+function archiveEntries(games) {
   let entries = orderedArchives.get(games);
   if (!entries) {
     entries = chronologicalArchive(games);
     // Like the rating, the ordered record is kept only for a list that can no longer change.
     if (Object.isFrozen(games)) orderedArchives.set(games, entries);
   }
-  return aggregate(entries, options);
+  return entries;
+}
+
+export function buildTrend(games, options) {
+  return aggregate(archiveEntries(games), options);
 }
 
 function element(tag, className, content) {
@@ -316,6 +320,23 @@ function scopeOptions(entries) {
     opening: [...openings].sort(byLabel),
     weekday: [1, 2, 3, 4, 5, 6, 0].map(index => [String(index), weekdays[index]]),
   };
+}
+
+const filterNames = {
+  color: ['Your color', 'Both colors'], opponent: ['Opponent', 'All opponents'],
+  opening: ['Opening', 'All openings'], weekday: ['Weekday', 'All weekdays'],
+};
+const archiveFilterSettings = new WeakMap();
+function settingsForFilters(entries) {
+  let settings = archiveFilterSettings.get(entries);
+  if (!settings) {
+    settings = {};
+    for (const [key, values] of Object.entries(scopeOptions(entries))) {
+      settings[key] = { key: 'trend-filter-' + key, options: [['', filterNames[key][1]], ...values], defaultValue: '' };
+    }
+    archiveFilterSettings.set(entries, settings);
+  }
+  return settings;
 }
 
 function dateLabel(bucket) {
@@ -432,13 +453,12 @@ function drawStroke(svg, colors, x1, y1, x2, y2) {
   }
 }
 
-function drawGraph(chart, trend, initialIndex, filtered, colorByOpponent, onSelect) {
+function drawFrame(trend, colorByOpponent, line) {
   const { buckets, metric } = trend;
   const byGame = trend.axis === 'game';
   const gameSpan = trend.last - trend.first + 1;
   const [min, max] = axisRange(trend);
   const unit = metrics[metric][2];
-  const line = snapshotMetrics.has(metric) || unit === '%' || metric === 'movesPerGame';
   const x = index => {
     if (!byGame) return 100 * (index + .5) / buckets.length;
     const { start, end } = buckets[index];
@@ -452,11 +472,7 @@ function drawGraph(chart, trend, initialIndex, filtered, colorByOpponent, onSele
   axis.append(element('span', '', axisValue(max)), element('span', '', axisValue(min)));
   if (min < 0 && max > 0) axis.insertBefore(element('span', '', '0'), axis.lastChild);
   const plot = element('div', 'pc-trend-plot');
-  plot.tabIndex = 0;
-  plot.setAttribute('role', 'slider');
   plot.setAttribute('aria-label', metrics[metric][0] + (byGame ? ' by game number' : ' by date'));
-  plot.setAttribute('aria-valuemin', String(byGame ? buckets[0].end : 1));
-  plot.setAttribute('aria-valuemax', String(byGame ? trend.last : buckets.length));
   const svg = svgNode('svg', { viewBox: '0 0 100 100', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
   const opponents = new Map();
   let previous = null;
@@ -502,12 +518,25 @@ function drawGraph(chart, trend, initialIndex, filtered, colorByOpponent, onSele
     }
   }
   plot.prepend(svg);
-  const cursor = element('span', 'pc-trend-cursor');
-  plot.append(cursor);
   const dates = element('div', 'pc-trend-dates');
   dates.append(element('span', '', endpointLabel(trend, trend.first)));
   if (buckets.length > 1) dates.append(element('span', '', endpointLabel(trend, trend.last)));
   frame.append(axis, plot, dates);
+  return { frame, plot, opponents, x };
+}
+
+function drawGraph(chart, trend, initialIndex, filtered, colorByOpponent, onSelect) {
+  const { buckets, metric } = trend;
+  const byGame = trend.axis === 'game';
+  const gameSpan = trend.last - trend.first + 1;
+  const line = snapshotMetrics.has(metric) || metrics[metric][2] === '%' || metric === 'movesPerGame';
+  const { frame, plot, opponents, x } = drawFrame(trend, colorByOpponent, line);
+  plot.tabIndex = 0;
+  plot.setAttribute('role', 'slider');
+  plot.setAttribute('aria-valuemin', String(byGame ? buckets[0].end : 1));
+  plot.setAttribute('aria-valuemax', String(byGame ? trend.last : buckets.length));
+  const cursor = element('span', 'pc-trend-cursor');
+  plot.append(cursor);
   const readout = element('div', 'pc-trend-readout');
   const information = element('div', 'pc-trend-reading');
   information.setAttribute('role', 'status');
@@ -569,10 +598,95 @@ function drawGraph(chart, trend, initialIndex, filtered, colorByOpponent, onSele
   inspect(active);
 }
 
+function emptyTrend(trend, archiveSize, filtered) {
+  if (!archiveSize) return ['No completed games yet', 'Finish a game to start your history.'];
+  if (!trend.games && !snapshotMetrics.has(trend.metric)) {
+    const range = trend.axis === 'game' ? 'game range' : 'date range';
+    return ['No games in this selection', 'Try a different ' + range + (filtered ? ' or game filter.' : '.')];
+  }
+  if (trend.buckets.some(bucket => bucket.value !== null)) return null;
+  if (!trend.games) return ['No games in this selection', 'Try a different date range.'];
+  if (!trend.moves) return ['No player moves', 'These games ended before your first move.'];
+  const earlier = trend.buckets.some(bucket => bucket.earlierAnalyzed);
+  if (earlier && splitMetrics.has(trend.metric)) {
+    return ['Great and OK unavailable', trend.metric.endsWith('Rate')
+      ? 'This selection has no analyzed choices from reviews that use Great and OK.' : 'Earlier reviews saved Good as a single count.'];
+  }
+  if (historicalMetrics.has(trend.metric)) {
+    return ['No earlier Good ratings', earlier ? 'The earlier reviews contain only forced moves.'
+      : 'This selection has no moves rated with the earlier method.'];
+  }
+  return trend.analyzed ? ['No analyzed choices', 'The analyzed moves were forced.']
+    : ['No moves analyzed yet', trend.warning ? '' : 'This graph fills in as your archived moves are analyzed.'];
+}
+
+function sameTrendValues(previous, trend) {
+  return previous?.first === trend.first && previous.last === trend.last && previous.warning === trend.warning
+    && trend.buckets.every((point, i) => point.analyzed === previous.buckets[i].analyzed && point.value === previous.buckets[i].value);
+}
+
+// Stats reads the same device preferences and plots the same buckets as the full Trends view.
+export function renderTrendPreview(container, heading, games, qualityStore) {
+  const entries = archiveEntries(games);
+  let options, caption, previous;
+  function draw(analysisOnly) {
+    const trend = aggregate(entries, options);
+    if (analysisOnly && sameTrendValues(previous, trend)) return;
+    previous = trend;
+    const empty = emptyTrend(trend, games.length, Object.values(options.filters).some(Boolean));
+    if (!games.length) {
+      container.replaceChildren(element('p', 'stat-note', empty[1]));
+      return;
+    }
+    const scope = element('p', 'pc-preview-scope', caption);
+    container.replaceChildren(scope);
+    if (empty) {
+      container.append(element('p', 'stat-note', empty[0]));
+      return;
+    }
+    const { frame, plot, opponents } = drawFrame(trend, options.showOpponentColors, true);
+    const latest = trend.buckets.findLast(bucket => bucket.games) ?? trend.buckets.at(-1);
+    const label = bucketLabel(latest, options.axis === 'game');
+    const reading = formatValue(latest.value, options.metric);
+    const value = element('p', 'pc-preview-value');
+    value.append(element('strong', '', reading), ' · ' + label);
+    if (latest.value === null) value.append(' · ' + unknownReason(options.metric, latest));
+    plot.setAttribute('role', 'img');
+    plot.setAttribute('aria-label', plot.getAttribute('aria-label') + ', ' + label + ', ' + reading);
+    container.append(value, frame);
+    if (opponents.size) container.append(opponentKey(opponents));
+  }
+
+  function refreshSettings() {
+    const metric = readPreference(trendStatistic);
+    const axis = readPreference(trendAxis);
+    const rangeSetting = axis === 'game' ? trendGameRange : trendPeriod;
+    const range = readPreference(rangeSetting);
+    const labels = [axis === 'game' ? 'Game number' : 'Date', rangeSetting.options.find(([key]) => key === range)[1]];
+    const filters = {};
+    if (!snapshotMetrics.has(metric)) {
+      for (const [key, setting] of Object.entries(settingsForFilters(entries))) {
+        filters[key] = readPreference(setting);
+        if (filters[key]) labels.push(setting.options.find(([value]) => value === filters[key])[1]);
+      }
+    }
+    caption = labels.join(' · ');
+    heading.textContent = metric === 'rating' ? 'Rating history' : metrics[metric][0];
+    options = {
+      metric, axis, filters, qualityStore, showOpponentColors: readPreference(trendColors) === 'on' && !filters.opponent,
+      gameLimit: axis === 'game' && range !== 'all' ? Number(range) : null,
+      days: axis === 'date' ? periodDays(range) : null,
+    };
+    draw(false);
+  }
+  refreshSettings();
+  return { refreshSettings, refreshAnalysis() { if (qualityMetrics.has(options.metric)) draw(true); } };
+}
+
 export function renderTrends(container, state, qualityStore) {
   const root = element('div', 'pc-insights pc-trends');
   const settings = element('div', 'pc-trend-settings');
-  let entries = chronologicalArchive(state.games);
+  let entries = archiveEntries(state.games);
   let metric = readPreference(trendStatistic), period = readPreference(trendPeriod);
   let axis = readPreference(trendAxis), gameRange = readPreference(trendGameRange);
   let selectedPosition = null, availableOptions;
@@ -625,15 +739,10 @@ export function renderTrends(container, state, qualityStore) {
   const filterToggle = element('summary', 'pc-trend-toggle', 'Game filters');
   const filterGrid = element('div', 'pc-trend-filter-grid');
   const controls = {};
-  const filterSettings = {};
-  const filterNames = {
-    color: ['Your color', 'Both colors'], opponent: ['Opponent', 'All opponents'],
-    opening: ['Opening', 'All openings'], weekday: ['Weekday', 'All weekdays'],
-  };
   for (const [key, [label, all]] of Object.entries(filterNames)) {
     controls[key] = selectField(label, value => {
       filters[key] = value;
-      savePreference(filterSettings[key], value);
+      savePreference(availableOptions[key], value);
       resetPosition();
     });
     controls[key].control.append(option('', all));
@@ -642,12 +751,10 @@ export function renderTrends(container, state, qualityStore) {
   }
   function refreshOptions() {
     if (availableOptions) return;
-    availableOptions = scopeOptions(entries);
+    availableOptions = settingsForFilters(entries);
     for (const [key, { control, syncLabel }] of Object.entries(controls)) {
-      const options = [['', filterNames[key][1]], ...availableOptions[key]];
-      const setting = { key: 'trend-filter-' + key, options, defaultValue: '' };
-      filterSettings[key] = setting;
-      control.replaceChildren(...options.map(([value, name]) => option(value, name)));
+      const setting = availableOptions[key];
+      control.replaceChildren(...setting.options.map(([value, name]) => option(value, name)));
       control.value = filters[key] = readPreference(setting);
       syncLabel();
     }
@@ -692,13 +799,13 @@ export function renderTrends(container, state, qualityStore) {
     gamePicker.hidden = !byGame;
     const gameLimit = gameRange === 'all' ? null : Number(gameRange);
     const allOpponents = allRecord || !filters.opponent;
-    colorLabel.hidden = !allOpponents;
+    colorLabel.hidden = !allOpponents || !entries.length;
+    definition.hidden = !entries.length;
     const colorByOpponent = allOpponents && colorToggle.checked;
     const trend = aggregate(entries, {
       metric, axis, gameLimit, days: periodDays(period), filters, qualityStore, showOpponentColors: colorByOpponent,
     });
-    if (qualityRefresh && visibleTrend?.first === trend.first && visibleTrend.last === trend.last && visibleTrend.warning === trend.warning &&
-        trend.buckets.every((point, i) => point.analyzed === visibleTrend.buckets[i].analyzed && point.value === visibleTrend.buckets[i].value)) return;
+    if (qualityRefresh && sameTrendValues(visibleTrend, trend)) return;
     visibleTrend = trend;
     failure.hidden = !trend.warning;
     warning.textContent = trend.warning;
@@ -721,25 +828,10 @@ export function renderTrends(container, state, qualityStore) {
     };
     definition.textContent = (byGame && gameDefinition[metric]) || metrics[metric][1];
     if (allRecord && activeFilters) definition.textContent += ' Game filters do not apply.';
-    if (!entries.length || (!trend.games && !allRecord) || trend.buckets.every(point => point.value === null)) {
-      const noMatches = !trend.games;
-      let title = !entries.length ? 'No completed games yet' : noMatches ? 'No games in this selection'
-        : !trend.moves ? 'No player moves' : trend.analyzed ? 'No analyzed choices' : 'No moves analyzed yet';
-      let detail = !entries.length ? 'Finish a game to start your history.' : noMatches
-        ? 'Try a different ' + (byGame ? 'game range' : 'date range') + (allRecord || !activeFilters ? '.' : ' or game filter.')
-        : !trend.moves ? 'These games ended before your first move.' : trend.analyzed
-          ? 'The analyzed moves were forced.' : trend.warning ? '' : 'This graph fills in as your archived moves are analyzed.';
-      if (splitMetrics.has(metric) && trend.buckets.some(bucket => bucket.earlierAnalyzed)) {
-        title = 'Great and OK unavailable';
-        detail = metric.endsWith('Rate') ? 'This selection has no analyzed choices from reviews that use Great and OK.'
-          : 'Earlier reviews saved Good as a single count.';
-      } else if (historicalMetrics.has(metric) && trend.moves) {
-        title = 'No earlier Good ratings';
-        detail = trend.buckets.some(bucket => bucket.earlierAnalyzed)
-          ? 'The earlier reviews contain only forced moves.' : 'This selection has no moves rated with the earlier method.';
-      }
+    const empty = emptyTrend(trend, entries.length, activeFilters);
+    if (empty) {
       chart.replaceChildren(element('div', 'pc-trend-empty'));
-      chart.firstChild.append(element('h3', 'pc-insights-heading', title), element('p', 'pc-insights-note', detail));
+      chart.firstChild.append(element('h3', 'pc-insights-heading', empty[0]), element('p', 'pc-insights-note', empty[1]));
       return;
     }
     let index = selectedPosition === null ? -1 : trend.buckets.findIndex(b => b.start <= selectedPosition && b.end >= selectedPosition);
@@ -761,7 +853,7 @@ export function renderTrends(container, state, qualityStore) {
     const archiveChanged = nextState.games !== state.games;
     if (!archiveChanged && !qualityMetrics.has(metric)) return;
     if (archiveChanged) {
-      entries = chronologicalArchive(nextState.games);
+      entries = archiveEntries(nextState.games);
       hasEarlierReviews = nextState.games.some(usedGood);
       refreshMetrics();
       availableOptions = null;

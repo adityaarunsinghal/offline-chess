@@ -24,7 +24,7 @@ import java.util.regex.Pattern;
 /** Serves individual, immutable JSON snapshots through Android's temporary read grants. */
 public final class HistoryProvider extends ContentProvider {
     private static final Pattern FILENAME = Pattern.compile(
-        "history-until-\\d{4}-\\d{2}-\\d{2}T\\d{2}-\\d{2}-\\d{2}\\.\\d{3}Z\\.json");
+        "(?:offline-chess-)?history-until-\\d{4}-\\d{2}-\\d{2}T\\d{2}-\\d{2}-\\d{2}\\.\\d{3}Z\\.json");
     private static final Pattern TOKEN = Pattern.compile("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}");
     private static final long LIFETIME = TimeUnit.DAYS.toMillis(1);
     static final String JSON = "application/json";

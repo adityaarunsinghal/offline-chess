@@ -10,7 +10,7 @@ import { summarizeGame } from '../src/model.js';
 import { backupText, makeArchive, makeReviews } from './archive-fixture.js';
 import { waitForHalfMoves } from './support.mjs';
 
-const historyName = /^history-until-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z\.json$/;
+const historyName = /^offline-chess-history-until-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z\.json$/;
 
 async function openStats(t, setup) {
   const cache = await mkdtemp(path.join(tmpdir(), 'offline-chess-backup-'));
@@ -30,12 +30,33 @@ async function openStats(t, setup) {
   return { page, context, server };
 }
 
+async function checkBackupRow(page, labels) {
+  const buttons = page.locator('.device-backup-actions button');
+  assert.deepEqual((await buttons.allTextContents()).map(label => label.trim()), labels);
+  const boxes = await buttons.evaluateAll(nodes => nodes.map(node => {
+    const { top, left, right, width, height } = node.getBoundingClientRect();
+    const text = document.createRange();
+    text.selectNodeContents(node.lastChild);
+    const label = text.getBoundingClientRect();
+    return { top, left, right, width, height, fits: label.left >= left && label.right <= right };
+  }));
+  for (const box of boxes) {
+    assert.equal(box.top, boxes[0].top, 'Every backup action is on the same row');
+    assert.ok(box.width >= 48 && box.height >= 48 && box.fits, 'Each button is readable and tappable');
+  }
+  assert.ok(boxes.at(-1).right <= page.viewportSize().width, 'The row fits the phone');
+}
+
 test('a valid backup can immediately follow a corrupt file and round-trip through the device record', async t => {
   const { page, context, server } = await openStats(t, () => {
     Object.defineProperty(navigator, 'canShare', { value: () => false });
   });
   assert.equal(await page.getByRole('button', { name: 'Share history' }).count(), 0);
-  await page.getByText(/upload the exported file to Drive/).waitFor();
+  const history = page.locator('.stats-card').filter({ has: page.getByRole('heading', { name: 'Game history' }) });
+  assert.equal(await history.locator('.section-head span').count(), 0);
+  await history.getByText('Finish a game to review its moves and result.').waitFor();
+  await checkBackupRow(page, ['Export', 'Import']);
+  await page.getByText(/For Google Drive, upload the exported file/).waitFor();
   await page.locator('#backup-file').setInputFiles({
     name: 'broken.json', mimeType: 'application/json', buffer: Buffer.from('{'),
   });
@@ -137,6 +158,10 @@ test('Android shares the entire history offline, reports the handoff, and can sa
       saveFile(filename, mime, text) { window.handoffs.push({ filename, mime, text }); },
     };
   });
+  await checkBackupRow(page, ['Export', 'Share', 'Import']);
+  await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+  await checkBackupRow(page, ['Export', 'Share', 'Import']);
+  await page.evaluate(() => { document.documentElement.style.removeProperty('font-size'); });
   const expected = await importHistory(page);
   await context.setOffline(true);
   const share = page.getByRole('button', { name: 'Share history' });
@@ -144,7 +169,7 @@ test('Android shares the entire history offline, reports the handoff, and can sa
   const result = (name, status) => page.evaluate(([name, status]) => {
     window.dispatchEvent(new CustomEvent('pocketchess-' + name, { detail: { status } }));
   }, [name, status]);
-  await page.getByText(/choose Drive from the share menu/).waitFor();
+  await page.getByText(/tap Share, then choose Drive/).waitFor();
   await share.tap();
   await page.waitForFunction(() => window.handoffs.length === 1);
   assert.equal(await save.isDisabled(), true);

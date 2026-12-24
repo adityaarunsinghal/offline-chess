@@ -11,7 +11,7 @@ import { applyAppearance, watchAppearance } from './theme.js';
 import { renderActivity, renderReplay } from './insights.js';
 import { createQualityStore } from './quality-store.js';
 import { renderQualitySummary } from './quality-view.js';
-import { renderTrends } from './trends.js';
+import { renderTrendPreview, renderTrends } from './trends.js';
 import { animateMove, stopBoardMotion } from './motion.js';
 import { createGameEnd } from './game-end.js';
 import { capturedPieceFigure, pieceNames } from './pieces.js';
@@ -87,7 +87,9 @@ let modalKind = '';
 let updateActivity;
 let activityRevision;
 let updateTrends;
-const GAMES_PER_HISTORY_PAGE = 5;
+let statsTrend;
+let previewAnalysisTimer;
+const GAMES_PER_HISTORY_PAGE = 3;
 let archivePage = 0;
 let noticeTimer;
 let importRequest = 0;
@@ -117,6 +119,13 @@ function syncActivity() {
 function updateQualityViews() {
   if (route() !== 'stats') return;
   updateStatsQuality?.();
+  // Refresh a visible quality preview in batches as the archive worker rates individual moves.
+  if (!dialog.open && !previewAnalysisTimer) {
+    previewAnalysisTimer = setTimeout(() => {
+      previewAnalysisTimer = undefined;
+      if (!dialog.open && route() === 'stats' && appIsVisible()) statsTrend?.refreshAnalysis();
+    }, 750);
+  }
   if (dialog.open && modalKind === 'replay') updateReplayQuality?.();
   if (dialog.open && modalKind === 'trends') updateTrends?.(store.state);
 }
@@ -734,16 +743,6 @@ function installControls() {
   if (el('install-app')) el('install-app').onclick = () => { void promptInstall().catch(() => dialogError('Could not open the install prompt. Try the browser menu.')); };
 }
 
-function ratingChart(stats) {
-  if (!stats.total) return '<p class="stat-note">Your first result starts your rating history.</p>';
-  const values = [stats.ratingHistory[0].ratingBefore, ...stats.ratingHistory.map(entry => entry.rating)];
-  let min = Infinity, max = -Infinity;
-  for (const value of values) { min = Math.min(min,value); max = Math.max(max,value); }
-  const span = Math.max(1,max-min);
-  const points = values.map((v,i) => (4 + (i * 292 / Math.max(1,values.length-1))).toFixed(2) + ',' + (max === min ? 34 : 62 - (v-min)*55/span).toFixed(2)).join(' ');
-  return `<svg class="rating-chart" role="img" aria-label="Practice rating from ${values[0]} to ${stats.rating}" viewBox="0 0 300 68" preserveAspectRatio="none"><path d="M0 63h300" fill="none" stroke="var(--line)"/><polyline points="${points}" stroke="currentColor" stroke-width="2.8" vector-effect="non-scaling-stroke" fill="none"/></svg><p class="stat-note">Peak ${stats.peakRating} · Started at ${values[0]}</p>`;
-}
-
 function renderStats() {
   const state = store.state;
   if (cachedStatsGames === state.games && statsPageRendered === archivePage) return;
@@ -776,32 +775,36 @@ function renderStats() {
   }
   const pager = pageCount > 1 ? `<div class="archive-pager"><button class="button small" id="prev-history" ${archivePage ? '' : 'disabled'}>Newer</button><span>${archivePage + 1} / ${pageCount}</span><button class="button small" id="next-history" ${archivePage + 1 < pageCount ? '' : 'disabled'}>Older</button></div>` : '';
   const canShare = canShareHistory();
-  const driveHelp = canShare ? 'To save in Google Drive, choose Drive from the share menu.'
-    : 'To save in Google Drive, upload the exported file to Drive.';
+  const driveHelp = canShare ? 'For Google Drive, tap Share, then choose Drive.'
+    : 'For Google Drive, upload the exported file.';
+  const methodOpen = el('stats-quality')?.querySelector('.pc-quality-method')?.open;
   el('stats').innerHTML = `<div class="stats-header"><h1>Your record</h1><button class="button small" id="activity">${icon('trend')} Activity</button></div>
-    <div class="stats-top"><div class="rating-card"><div class="kicker">Practice rating</div><div class="rating-value">${stats.rating}</div><p>${stats.provisional ? 'Provisional · ' + wordCount(stats.placementGamesRemaining, 'placement game') + ' left' : 'Established after ' + wordCount(PLACEMENT_GAMES, 'game')}</p></div>
+    <div class="stats-top"><div class="rating-card"><div class="kicker">Practice rating</div><div class="rating-value">${stats.rating}</div><p>${stats.provisional ? 'Provisional · ' + wordCount(stats.placementGamesRemaining, 'placement game') + ' left' : 'Established after ' + wordCount(PLACEMENT_GAMES, 'game')}</p>
+    ${stats.total ? '<p>Peak ' + stats.peakRating + ' · Started at ' + stats.ratingHistory[0].ratingBefore + '</p>' : ''}</div>
     <div class="summary-card"><div class="stats-numbers">${countCards}</div></div></div>
-    <div class="stats-columns"><div><section class="stats-card"><div class="section-head"><h2>Rating history</h2><button class="button small" id="open-trends">${icon('trend')} Trends</button></div>${ratingChart(stats)}</section>
+    <div class="stats-columns"><div><section class="stats-card"><div class="section-head"><h2 id="stats-trend-title">Rating history</h2><button class="button small" id="open-trends">${icon('trend')} Trends</button></div><div id="stats-trend-preview" class="pc-trend-preview"></div></section>
     <section class="stats-card" id="stats-quality"></section>
     <section class="stats-card"><h2>By opponent</h2><table class="stat-rows"><thead><tr><th>Opponent</th><th class="num">Wins</th><th class="num">Draws</th><th class="num">Losses</th></tr></thead><tbody>${rows}</tbody></table></section>
     <section class="stats-card"><h2>By color</h2><table class="stat-rows"><thead><tr><th>Your color</th><th class="num">Wins</th><th class="num">Draws</th><th class="num">Losses</th></tr></thead><tbody>${colorRows}</tbody></table></section></div>
-    <div><section class="stats-card"><div class="section-head"><h2>Game history</h2><span>${wordCount(stats.total,'game')}</span></div>${historyRows.join('') || '<p class="stat-note">Finish a game to review its moves and result.</p>'}${pager}</section>
-    <section class="stats-card"><h2>Device backup</h2><p class="field-note">Export your current game and every saved game, including all available moves, in a dated file you can keep. ${driveHelp}</p>
-    <div class="backup-actions"><button class="button small" id="export-backup">${icon('export')} Export backup</button>
-    ${canShare ? '<button class="button small" id="share-history">' + icon('share') + ' Share history</button>' : ''}
-    <button class="button small" id="import-backup">${icon('import')} Import backup</button></div></section></div></div>`;
+    <div><section class="stats-card"><div class="section-head"><h2>Game history</h2>${stats.total ? '<span>' + wordCount(stats.total,'game') + '</span>' : ''}</div>${historyRows.join('') || '<p class="stat-note">Finish a game to review its moves and result.</p>'}${pager}</section>
+    <section class="stats-card"><h2>Device backup</h2><p class="field-note">Export your current game and all saved games, with all available moves, in a dated file. ${driveHelp}</p>
+    <div class="backup-actions device-backup-actions"><button class="button small" id="export-backup" aria-label="Export backup">${icon('export')} Export</button>
+    ${canShare ? '<button class="button small" id="share-history" aria-label="Share history">' + icon('share') + ' Share</button>' : ''}
+    <button class="button small" id="import-backup" aria-label="Import backup">${icon('import')} Import</button></div></section></div></div>`;
   el('activity').onclick = () => {
     openDialog('Activity', 'activity', '', true);
     activityRevision = store.state.archiveRevision;
     updateActivity = renderActivity(dialogBody, store.state);
     focusDialog();
   };
+  statsTrend = renderTrendPreview(el('stats-trend-preview'), el('stats-trend-title'), state.games, quality);
   el('open-trends').onclick = () => {
     openDialog('Trends', 'trends', '', true);
     updateTrends = renderTrends(dialogBody, store.state, quality);
     focusDialog();
   };
   updateStatsQuality = renderQualitySummary(el('stats-quality'), quality);
+  if (methodOpen) el('stats-quality').querySelector('.pc-quality-method').open = true;
   for (const button of el('stats').querySelectorAll('[data-review]')) {
     button.onclick = () => reviewGame(state.games[Number(button.dataset.review)]);
   }
@@ -949,7 +952,7 @@ async function exportBackup(report = showNotice, action = 'save') {
     // Include checkpoints and games committed in other tabs before taking the snapshot.
     try { await store.flushPlayClock(); }
     catch { /* Storage may be full. Export the available record and its local time samples. */ }
-    const filename = 'history-until-' + new Date().toISOString().replaceAll(':', '-') + '.json';
+    const filename = 'offline-chess-history-until-' + new Date().toISOString().replaceAll(':', '-') + '.json';
     const data = store.exportBackup();
     if (action === 'share') await shareHistory(filename, data, report);
     else await saveHistory(filename, data, report);
@@ -1062,6 +1065,7 @@ dialog.addEventListener('close', () => {
   if (dialog.open) return;
   updateReplayQuality?.setVisible(false);
   stopBoardMotion(dialogBody.querySelector('.pc-replay-board'));
+  if (route() === 'stats') statsTrend?.refreshSettings();
   modalKind = '';
   updateActivity = null;
   updateTrends = null;
@@ -1075,8 +1079,13 @@ el('retry-bot').onclick = () => { botError = ''; renderStatus(); void considerBo
 window.addEventListener('hashchange', () => {
   clearViewMotion();
   if (dialog.open) dialog.close();
+  const previousPreview = statsTrend;
   render();
+  if (route() === 'stats' && previousPreview === statsTrend) statsTrend?.refreshSettings();
   window.scrollTo(0, 0);
+});
+window.addEventListener('storage', event => {
+  if (event.key?.startsWith('pocket-chess-trend-') && route() === 'stats' && !dialog.open) statsTrend?.refreshSettings();
 });
 function foregroundChanged() {
   syncActivity();

@@ -129,7 +129,7 @@ test('the shell uses plain words, one minus sign, and install guidance that fits
   for (const row of rows) assert.match(row, /Rating \d+ \(−\d+\)$/);
   const card = await page.locator('.stats-card').filter({ hasText: 'Device backup' }).innerText();
   assert.doesNotMatch(card, /JSON/);
-  assert.match(card, /file you can keep/);
+  assert.match(card, /current game and all saved games, with all available moves, in a dated file/);
   await page.locator('#board-tab').click();
   await page.getByRole('heading', { name: 'You lost' }).waitFor();
   const shown = rows[0].match(/Rating (\d+ \(−\d+\))$/)[1];

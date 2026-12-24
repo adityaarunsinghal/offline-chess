@@ -175,7 +175,7 @@ test('game numbers distinguish same-day games, preserve filtered positions, and 
   const plot = page.getByRole('slider');
   const label = page.locator('.pc-trend-date');
   const value = page.locator('.pc-trend-value');
-  const endpoints = () => page.locator('.pc-trend-dates span').allTextContents();
+  const endpoints = () => page.getByRole('dialog').locator('.pc-trend-dates span').allTextContents();
   const colorToggle = page.getByRole('checkbox', { name: 'Show opponent colors' });
   const key = page.getByRole('list', { name: 'Opponent colors' });
   const statistic = page.getByLabel('Statistic', { exact: true });
