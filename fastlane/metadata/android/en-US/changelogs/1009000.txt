@@ -1,0 +1,1 @@
+Game review now takes a deeper look at selected moves. Choose “Your move” or “Suggested move” and tap “Show why” to replay what could happen next when a continuation is available. Club and Expert draw from a built-in opening book, so you can face different openings even in airplane mode.

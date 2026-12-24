@@ -17,10 +17,12 @@ Open the downloaded APK and tap **Install**. If Android asks, allow installation
 ## Play and review
 
 - Tap a piece, then a highlighted square to move. **New game** remembers your opponent and side. Choose **Random** once to draw a fresh color each game.
+- Club and Expert can play several openings from either side. Try `1. e4` to face the Open Game, Sicilian, French or Caro-Kann.
 - When a move captures a piece, the score sheet shows that piece beside the move. Game review shows it too.
 - Choose **Classic silhouettes**, **Carved wood**, or **Art Deco** under **Game options → Piece set**. Your choice carries over to game review and future games.
 - When a game ends, **Play time** shows how long the unfinished board was open in the foreground. Locking the screen, leaving the app, or switching to Stats pauses the clock. Tap **Play again** for another game with the same choices, **Game setup** to change them, or **Review game** to step through the moves.
-- **Stats** shows your history five games per page. Use **Older** and **Newer** to browse. In **Game review**, tap **Next miss**, then choose **Your move** or **Suggested move**. The selected move repeats with a one-second pause so you can inspect its ending. Tap the pause button to hold the position.
+- **Stats** shows five games per history page. In **Game review**, tap **Next miss** and compare **Your move** with **Suggested move**. When a continuation is available, **Show why** lets you watch it or step through it. **First miss** takes you back to the beginning of the misses.
+- The first time you open Stats after updating to 1.9.0, it rates your saved move lists with the new method. It saves each result and resumes where it left off. Games saved as summaries keep their original counts.
 - In **Trends**, switch the x-axis between **Date** and **Game number**. Game number lets you compare games played on the same day. Choose the last 10, last 30, or all games. The app remembers your axis, range, statistic and filters.
 
 ## Keep your games
