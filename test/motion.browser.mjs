@@ -71,6 +71,8 @@ test('live moves follow the grid, allow input during a rapid reply, and stop on 
   const board = page.locator('#board');
   const cell = square => board.locator('[data-square="' + square + '"]');
   await page.getByRole('heading', { name: 'Your move' }).waitFor();
+  const pawn = await cell('e2').locator('img').elementHandle();
+  const badge = await page.locator('#bottom-seat .token img').elementHandle();
   assert.deepEqual(await paths(board), []);
   await cell('e2').tap();
   await cell('e4').tap();
@@ -79,6 +81,8 @@ test('live moves follow the grid, allow input during a rapid reply, and stop on 
   const white = moving.find(piece => piece.to === 'e4');
   const black = moving.find(piece => piece.to !== 'e4');
   assert.equal(white.from, 'e2');
+  assert.equal(await cell('e4').locator('img').evaluate((image, before) => image === before, pawn), true);
+  assert.equal(await page.locator('#bottom-seat .token img').evaluate((image, before) => image === before, badge), true);
   assert.equal(await cell(black.from).getAttribute('data-piece'), '');
   assert.match(await cell(black.to).getAttribute('data-piece'), /^b/);
   const halfway = (await travelers(board, .5)).find(piece => piece.to === 'e4');
@@ -122,8 +126,10 @@ test('live Undo rewinds a recapture in order and accepts another Undo or a new m
   const board = page.locator('#board');
   const cell = square => board.locator('[data-square="' + square + '"]');
   const finish = () => board.evaluate(node => node.getAnimations({ subtree: true }).forEach(animation => animation.finish()));
+  const queen = await cell('d5').locator('img').elementHandle();
   await page.locator('#undo-turn').tap();
   await cell('d8').locator('.pc-motion-traveler').waitFor();
+  assert.equal(await cell('d8').locator('img').evaluate((image, before) => image === before, queen), true);
   assert.deepEqual(await paths(board), ['d5d8']);
   assert.equal(await cell('d5').getAttribute('data-piece'), 'wp');
   assert.equal(await cell('d5').locator('img').evaluate(node => getComputedStyle(node).opacity), '0');

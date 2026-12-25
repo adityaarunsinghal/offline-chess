@@ -257,6 +257,8 @@ function setSelection(square) {
 const castleSide = move => move.flags.includes('k') ? 'kingside' : move.flags.includes('q') ? 'queenside' : '';
 
 function drawBoard(shown = position, lastMove = game?.moves.at(-1)) {
+  const changedPieces = [];
+  const reusable = new Map();
   const lastFrom = lastMove?.slice(0, 2);
   const lastTo = lastMove?.slice(2, 4);
   const inCheck = shown.isCheck();
@@ -290,16 +292,29 @@ function drawBoard(shown = position, lastMove = game?.moves.at(-1)) {
     const symbol = piece ? piece.color + piece.type : '';
     const artChanged = symbol && cell.dataset.style !== pieceStyle;
     if (symbol !== (cell.dataset.piece || '') || artChanged) {
+      const oldSymbol = cell.dataset.piece;
+      if (oldSymbol && cell.dataset.style === pieceStyle) {
+        const images = reusable.get(oldSymbol) ?? [];
+        images.push(cell.querySelector('img'));
+        reusable.set(oldSymbol, images);
+      }
       cell.dataset.style = pieceStyle;
       cell.dataset.piece = symbol;
-      if (piece) {
-        const img = new Image();
-        img.alt = '';
-        img.draggable = false;
-        img.src = pieceUrl(piece.color, piece.type);
-        cell.replaceChildren(img);
-      } else cell.replaceChildren();
+      changedPieces.push({ cell, piece, symbol });
     }
+  }
+  // Android serves bundled art with no-store. Moving the decoded image to its new
+  // square keeps it visible when the board redraws during a takeback.
+  for (const { cell, piece, symbol } of changedPieces) {
+    if (!piece) { cell.replaceChildren(); continue; }
+    let image = reusable.get(symbol)?.pop();
+    if (!image) {
+      image = new Image();
+      image.alt = '';
+      image.draggable = false;
+      image.src = pieceUrl(piece.color, piece.type);
+    }
+    cell.replaceChildren(image);
   }
 }
 
@@ -311,9 +326,16 @@ function renderSeat(id, color, rating) {
   const seat = el(id);
   // The strip itself is white or ink, and names its side beside the player.
   seat.dataset.side = color;
-  seat.innerHTML = `<span class="token"><img alt="" src="${pieceUrl(color, you ? 'k' : 'n')}"></span>
-    <span class="identity"><strong>${escapeHtml(title)}</strong><span class="seat-sub">${sub}</span></span>
-    <span class="side-name">${colorName(color)}</span>`;
+  if (!seat.firstElementChild) {
+    seat.innerHTML = '<span class="token"><img alt=""></span><span class="identity"><strong></strong>'
+      + '<span class="seat-sub"></span></span><span class="side-name"></span>';
+  }
+  const image = seat.querySelector('img');
+  const url = pieceUrl(color, you ? 'k' : 'n');
+  if (image.getAttribute('src') !== url) image.src = url;
+  seat.querySelector('strong').textContent = title;
+  seat.querySelector('.seat-sub').textContent = sub;
+  seat.querySelector('.side-name').textContent = colorName(color);
 }
 
 function renderSeats() {
