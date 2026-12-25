@@ -1,0 +1,1 @@
+Tap Undo to watch the pieces move back. If your opponent has already replied, its move plays backward first, followed by yours. Undo uses your Move animation speed setting.

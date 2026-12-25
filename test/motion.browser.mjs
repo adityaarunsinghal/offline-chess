@@ -106,6 +106,66 @@ test('live moves follow the grid, allow input during a rapid reply, and stop on 
   assert.equal(await board.locator('.pc-motion-traveler, .pc-motion-ghost').count(), 0);
 });
 
+test('live Undo rewinds a recapture in order and accepts another Undo or a new move mid-rewind', async t => {
+  const page = await openPage(t, '#stats');
+  const active = {
+    id: 'recapture', playerColor: 'w', level: { id: 'casual', name: 'Casual', rating: 850 },
+    moves: ['g1f3', 'g8f6', 'e2e4', 'd7d5', 'e4d5', 'd8d5'], startedAt: 1,
+  };
+  await page.locator('#backup-file').setInputFiles({
+    name: 'recapture.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ format: 'pocket-chess', version: 1, active, games: [] })),
+  });
+  await page.getByRole('dialog').getByRole('button', { name: 'Import backup' }).tap();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  await page.locator('#board-tab').tap();
+  const board = page.locator('#board');
+  const cell = square => board.locator('[data-square="' + square + '"]');
+  const finish = () => board.evaluate(node => node.getAnimations({ subtree: true }).forEach(animation => animation.finish()));
+  await page.locator('#undo-turn').tap();
+  await cell('d8').locator('.pc-motion-traveler').waitFor();
+  assert.deepEqual(await paths(board), ['d5d8']);
+  assert.equal(await cell('d5').getAttribute('data-piece'), 'wp');
+  assert.equal(await cell('d5').locator('img').evaluate(node => getComputedStyle(node).opacity), '0');
+  assert.equal(await page.locator('#move-count').textContent(), '2 moves');
+  await finish();
+  await cell('e4').locator('.pc-motion-traveler').waitFor();
+  assert.deepEqual(await paths(board), ['d5e4']);
+  assert.equal(await cell('d5').getAttribute('data-piece'), 'bp');
+  assert.equal(await cell('d5').locator('img').evaluate(node => getComputedStyle(node).opacity), '0');
+  await finish();
+  await board.locator('.pc-motion-traveler').waitFor({ state: 'detached' });
+  assert.equal(await cell('d5').locator('img').evaluate(node => getComputedStyle(node).opacity), '1');
+
+  await page.locator('#undo-turn').tap();
+  await cell('d7').locator('.pc-motion-traveler').waitFor();
+  assert.deepEqual(await paths(board), ['d5d7']);
+  await page.locator('#undo-turn').tap();
+  await cell('g8').locator('.pc-motion-traveler').waitFor();
+  assert.deepEqual(await paths(board), ['f6g8']);
+  await cell('g1').tap();
+  assert.equal(await cell('g1').getAttribute('aria-pressed'), 'true');
+  assert.equal(await cell('g1').getAttribute('data-piece'), 'wn');
+  assert.deepEqual(await paths(board), []);
+  await page.evaluate(() => localStorage.setItem('pocket-chess-bot-move-delay', '5000'));
+  await cell('h3').tap();
+  await cell('h3').locator('.pc-motion-traveler').waitFor();
+  await page.locator('#undo-turn').tap();
+  await cell('g1').locator('.pc-motion-traveler').waitFor();
+  assert.deepEqual(await paths(board), ['h3g1']);
+  await page.locator('#app-menu').tap();
+  assert.deepEqual(await paths(board), []);
+  await page.locator('#close-dialog').tap();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.evaluate(() => localStorage.setItem('pocket-chess-move-animation-speed', 'system'));
+  await cell('d2').tap();
+  await cell('d4').tap();
+  await cell('d4').locator('img').waitFor();
+  await page.locator('#undo-turn').tap();
+  await cell('d2').locator('img').waitFor();
+  assert.deepEqual(await paths(board), []);
+});
+
 test('forward and backward replay handle castling, captures, en passant and the promotion picker', async t => {
   const page = await openPage(t, '#stats');
   const level = { id: 'casual', name: 'Casual', rating: 850 };
@@ -189,6 +249,15 @@ test('forward and backward replay handle castling, captures, en passant and the 
   await pawn.waitFor({ state: 'detached' });
   assert.equal(await knight.evaluate(node => getComputedStyle(node).opacity), '1');
   assert.match(await knight.getAttribute('src'), /wn\.svg$/);
+
+  await page.locator('#undo-turn').tap();
+  await live.locator('[data-square="b7"] .pc-motion-traveler').first().waitFor();
+  assert.deepEqual(await paths(live), ['a8b7']);
+  assert.match(await live.locator('.pc-motion-ghost.pc-motion-traveler').evaluate(node => node.style.backgroundImage), /wn\.svg/);
+  assert.match(await live.locator('[data-square="a8"] img').getAttribute('src'), /br\.svg$/);
+  await live.evaluate(node => node.getAnimations({ subtree: true }).forEach(animation => animation.finish()));
+  await live.locator('.pc-motion-traveler, .pc-motion-ghost').first().waitFor({ state: 'detached' });
+  assert.match(await live.locator('[data-square="b7"] img').getAttribute('src'), /wp\.svg$/);
 
   await page.locator('#stats-tab').tap();
   await openReview(0);

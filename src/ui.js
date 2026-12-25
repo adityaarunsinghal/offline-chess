@@ -4,7 +4,7 @@ import { LEVELS, getLevel } from './levels.js';
 import { openGameStore, getStats, isSummary, lastPlayerMoveIndex, replayGame, prepareBackup, MAX_BACKUP_BYTES, PLACEMENT_GAMES } from './model.js';
 import { watchInstallation, promptInstall, prepareOffline } from './install.js';
 import {
-  appearance, boardOrientation, botMoveDelay, moveAnimation, newGameChoices, nextGameOptions,
+  appearance, boardOrientation, botMoveDelay, getMoveAnimationMs, moveAnimation, newGameChoices, nextGameOptions,
   opponent, pieceSet, playAs, readBoardFlipped, readPreference, resolvePlayerColor, savePreference,
 } from './play-settings.js';
 import { applyAppearance, watchAppearance } from './theme.js';
@@ -12,7 +12,7 @@ import { renderActivity, renderReplay } from './insights.js';
 import { createQualityStore } from './quality-store.js';
 import { renderQualitySummary } from './quality-view.js';
 import { renderTrendPreview, renderTrends } from './trends.js';
-import { animateMove, stopBoardMotion } from './motion.js';
+import { animateMove, stopBoardMotion, trackBoardEffect } from './motion.js';
 import { createGameEnd } from './game-end.js';
 import { capturedPieceFigure, pieceNames } from './pieces.js';
 import { choosePromotion } from './promotion.js';
@@ -75,6 +75,7 @@ let position = new Chess();
 let moveHistory = [];
 let seenRevision = -1;
 let pendingBoardMove = null;
+let pendingUndo = null;
 let flipped = false;
 let selected;
 let destinations = [];
@@ -255,17 +256,16 @@ function setSelection(square) {
 // 'kingside' or 'queenside' for a castling move, '' for any other.
 const castleSide = move => move.flags.includes('k') ? 'kingside' : move.flags.includes('q') ? 'queenside' : '';
 
-function drawBoard() {
-  const lastMove = game?.moves.at(-1);
+function drawBoard(shown = position, lastMove = game?.moves.at(-1)) {
   const lastFrom = lastMove?.slice(0, 2);
   const lastTo = lastMove?.slice(2, 4);
-  const inCheck = position.isCheck();
+  const inCheck = shown.isCheck();
   // While you may castle this turn, your king's square carries a small ring until you choose
   // the king. The squares it castles to then wear the ring themselves.
-  const yourTurn = Boolean(game) && !game.result && position.turn() === game.playerColor;
-  const castleFrom = yourTurn ? position.moves({ verbose: true }).find(castleSide)?.from : null;
+  const yourTurn = Boolean(game) && !game.result && shown.turn() === game.playerColor;
+  const castleFrom = yourTurn ? shown.moves({ verbose: true }).find(castleSide)?.from : null;
   for (const [square, cell] of squares) {
-    const piece = position.get(square);
+    const piece = shown.get(square);
     const dark = (square.charCodeAt(0) - 97 + Number(square[1])) % 2 === 1;
     const target = destinations.find(move => move.to === square);
     const isTarget = Boolean(target);
@@ -279,7 +279,7 @@ function drawBoard() {
     if (isTarget && piece) classes.push('capture');
     if (castle) classes.push('castle');
     if (canCastle) classes.push('can-castle');
-    const checked = inCheck && piece?.type === 'k' && piece.color === position.turn();
+    const checked = inCheck && piece?.type === 'k' && piece.color === shown.turn();
     if (checked) classes.push('checked');
     cell.className = classes.join(' ');
     const role = piece ? colorName(piece.color) + ' ' + pieceNames[piece.type] : 'empty';
@@ -428,6 +428,10 @@ function refreshBoard() {
   game = store.state.active || store.state.games.at(-1);
   // A game kept without its moves has no final position to show.
   if (game && isSummary(game)) game = undefined;
+  // Use the last position actually shown, including a reply that appeared while Undo was saving.
+  if (pendingUndo && previousId === pendingUndo.id && game?.id === previousId && game.moves.length === pendingUndo.ply) {
+    pendingUndo.moves = moveHistory.slice(pendingUndo.ply);
+  }
   // Keep a preceding, independent piece in flight while the other side's move commits.
   if (!pendingBoardMove || pendingBoardMove.id !== game?.id || pendingBoardMove.revision !== store.state.revision - 1
       || pendingBoardMove.nextPly !== game.moves.length || pendingBoardMove.uci !== game.moves.at(-1)) {
@@ -450,6 +454,7 @@ function refreshBoard() {
 
 function clearViewMotion() {
   pendingBoardMove = null;
+  pendingUndo = null;
   stopBoardMotion(board);
   stopBoardMotion(dialogBody.querySelector('.pc-replay-board'));
 }
@@ -502,6 +507,24 @@ function updateUndoControl() {
   button.disabled = saving || lastPlayerMoveIndex(store?.state.active) < 0;
 }
 
+async function animateUndo(request) {
+  const [playerMove, reply] = request.moves;
+  if (reply && getMoveAnimationMs()) {
+    // Only the board shows this intermediate position. The whole turn is already taken back.
+    drawBoard(new Chess(reply.before), playerMove.lan);
+    const restore = trackBoardEffect(board, () => {
+      pendingUndo = null;
+      drawBoard();
+    });
+    const arrived = await animateMove(board, reply, pieceUrl, true);
+    if (pendingUndo !== request) return;
+    restore();
+    if (!arrived) return;
+  }
+  pendingUndo = null;
+  animateMove(board, playerMove, pieceUrl, true);
+}
+
 async function undoTurn() {
   const before = store?.state;
   const playerMove = lastPlayerMoveIndex(before?.active);
@@ -510,18 +533,26 @@ async function undoTurn() {
   updateUndoControl();
   cancelSearch();
   clearViewMotion();
+  const request = { id: before.active.id, ply: playerMove };
+  pendingUndo = request;
   try {
     const after = await store.undoTurn();
     // Undo also accepts a reply that committed between the tap and the transaction.
     const tookBackReply = before.active.moves.length > playerMove + 1 || after.revision === before.revision + 2;
     showNotice(tookBackReply ? 'Your move and the reply were taken back.' : 'Your move was taken back.');
   } catch (error) {
+    if (pendingUndo === request) pendingUndo = null;
     showNotice(error.message);
   } finally {
     saving = false;
     updateUndoControl();
     void considerBot();
   }
+  if (pendingUndo !== request) return;
+  if (request.moves?.length && game?.id === request.id && game.moves.length === request.ply
+      && route() === 'board' && appIsVisible() && !dialog.open) {
+    await animateUndo(request);
+  } else pendingUndo = null;
 }
 
 async function movePiece(move, expectedRevision) {
@@ -547,6 +578,7 @@ async function movePiece(move, expectedRevision) {
 
 function chooseSquare(square) {
   if (saving || dialog.open || !store?.state.active || game.playerColor !== position.turn()) return;
+  if (pendingUndo) stopBoardMotion(board);
   focusSquare = square;
   const target = destinations.find(move => move.to === square);
   if (target) {
@@ -571,6 +603,7 @@ board.onclick = event => {
 };
 board.onkeydown = event => {
   const deltas = { ArrowLeft:-1, ArrowRight:1, ArrowUp:-8, ArrowDown:8 };
+  if (pendingUndo && !saving) stopBoardMotion(board);
   if (event.key === 'Escape') { setSelection(null); drawBoard(); renderStatus({ selectionChanged: true }); return; }
   if (!(event.key in deltas)) return;
   event.preventDefault();
