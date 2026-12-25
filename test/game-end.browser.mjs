@@ -443,7 +443,13 @@ test('resigning tips your king, a tap skips to the modal, and Play again starts 
   await move(page, 'e2', 'e4');
   await waitForHalfMoves(page, 2);
   await page.getByRole('button', { name: 'Undo', exact: true }).tap();
-  await page.locator('#board [data-square="e2"] img').waitFor();
+  // This test freezes every board effect. Advance the reply, then the player's rewind.
+  await waitForHalfMoves(page, 0);
+  await page.locator('#board [data-piece^="b"] img.pc-motion-traveler').waitFor();
+  await finishSequence(page);
+  await page.locator('#board [data-square="e2"] img.pc-motion-traveler').waitFor();
+  await finishSequence(page);
+  await page.locator('#board .pc-motion-traveler').waitFor({ state: 'detached' });
   assert.equal(await page.locator('#move-count').textContent(), '');
   assert.deepEqual(await boardState(page).then(({ sequence, modal }) => [sequence, modal]), [null, false]);
 });
