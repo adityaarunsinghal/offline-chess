@@ -535,15 +535,14 @@ test('the entrance follows the move animation setting, is short, moves nothing o
 test('a choice that can no longer be played closes the chooser and says why, and the pawn can be promoted afresh', async t => {
   const page = await openGame(t, takesF8, { viewport: { width: 320, height: 640 } });
   await openChooser(page, 'g7', 'f8');
-  // The same game moves on in a second tab while this chooser is open.
+  // Undo in a second tab changes the revision while keeping the promotion square available.
   const other = await page.context().newPage();
   await other.goto(server.resolvedUrls.local[0]);
   await other.getByRole('heading', { name: 'Your move' }).waitFor();
-  await other.locator('#board [data-square="a2"]').tap();
-  await other.locator('#board [data-square="a3"]').tap();
-  await waitForHalfMoves(other, 12);
+  await other.getByRole('button', { name: 'Undo', exact: true }).tap();
+  await waitForHalfMoves(other, 8);
   await other.close();
-  await waitForHalfMoves(page, 12);
+  await waitForHalfMoves(page, 8);
   assert.equal(await chooser(page).isVisible(), true);
 
   await choice(page, 'q').tap();
@@ -553,11 +552,12 @@ test('a choice that can no longer be played closes the chooser and says why, and
   assert.match(await notice.textContent(), /^(The position changed since you opened it|This turn has already changed)/);
   assert.equal(await page.locator('.dialog-error').count(), 0);
   assert.deepEqual([await square(page, 'g7').getAttribute('data-piece'), await square(page, 'f8').getAttribute('data-piece')], ['wp', 'bb']);
-  await waitForHalfMoves(page, 12);
+  await waitForHalfMoves(page, 8);
 
   await openChooser(page, 'g7', 'f8');
   await choice(page, 'q').tap();
   await chooser(page).waitFor({ state: 'hidden' });
-  assert.equal(await square(page, 'f8').getAttribute('data-piece'), 'wq');
-  await waitForHalfMoves(page, 14);
+  await waitForHalfMoves(page, 10);
+  // The bot can immediately recapture on f8. The score sheet retains the promotion.
+  assert.match(await page.locator('#moves .move-row').last().locator('.score-move').first().textContent(), /^gxf8=Q/);
 });
