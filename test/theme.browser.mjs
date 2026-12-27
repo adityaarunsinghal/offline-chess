@@ -315,7 +315,7 @@ test('the Android shell hears the theme once at startup and once per change, and
   assert.deepEqual(problems, []);
 });
 
-test('black pieces of all three sets stand clear of the dark squares in both themes', async t => {
+test('black pieces of all three sets and wood move markers stand clear of the dark squares in both themes', async t => {
   const server = await serve(t);
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -323,32 +323,52 @@ test('black pieces of all three sets stand clear of the dark squares in both the
     const context = await browser.newContext({ ...phone, colorScheme: theme });
     const page = await context.newPage();
     await page.goto(server.resolvedUrls.local[0]);
-    await page.locator('#board [data-square="e2"]').waitFor();
-    // Median contrast of each black piece's opaque pixels against the dark square under it.
-    const ratios = await page.evaluate(async () => {
-      const linear = value => { const unit = value / 255; return unit <= .04045 ? unit / 12.92 : ((unit + .055) / 1.055) ** 2.4; };
-      const luminance = (red, green, blue) => .2126 * linear(red) + .7152 * linear(green) + .0722 * linear(blue);
-      const hex = getComputedStyle(document.documentElement).getPropertyValue('--board-dark').trim();
-      const square = luminance(...[1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16)));
-      const result = {};
-      for (const [set, extension] of [['pieces/', '.webp'], ['pieces/classic/', '.svg'], ['pieces/deco/', '.svg']]) for (const type of 'kqrbnp') {
-        const image = new Image();
-        image.src = '/' + set + 'b' + type + extension;
-        await image.decode();
+    await page.locator('#board [data-square="e2"]').tap();
+    await page.locator('#game-options').tap();
+    const palettes = {};
+    for (const set of ['classic', 'wood', 'deco']) {
+      await page.getByLabel('Piece set', { exact: true }).selectOption(set);
+      // Sample the actual pieces and squares drawn by this choice.
+      const { colors, ratios, dotContrast, coordinateContrast } = await page.evaluate(async () => {
+        const fill = selector => getComputedStyle(document.querySelector(selector)).backgroundColor;
+        const colors = [fill('#board .square:not(.dark)'), fill('#board .square.dark')];
+        const linear = value => { const unit = value / 255; return unit <= .04045 ? unit / 12.92 : ((unit + .055) / 1.055) ** 2.4; };
+        const luminance = (red, green, blue) => .2126 * linear(red) + .7152 * linear(green) + .0722 * linear(blue);
+        const darkRGB = colors[1].match(/\d+/g).map(Number);
+        const square = luminance(...darkRGB);
+        const contrast = sample => Number(((Math.max(sample, square) + .05) / (Math.min(sample, square) + .05)).toFixed(2));
+        const dot = getComputedStyle(document.querySelector('#board .dark.legal'), '::after').backgroundColor;
+        const [red, green, blue, alpha = 1] = dot.match(/[\d.]+/g).map(Number);
+        const dotContrast = contrast(luminance(...[red, green, blue].map((channel, i) => alpha * channel + (1 - alpha) * darkRGB[i])));
+        const ink = getComputedStyle(document.querySelector('#ranks')).color;
+        const coordinateContrast = contrast(luminance(...ink.match(/\d+/g).map(Number)));
+        const ratios = {};
         const canvas = document.createElement('canvas');
         canvas.width = canvas.height = 120;
         const context = canvas.getContext('2d');
-        context.drawImage(image, 0, 0, 120, 120);
-        const pixels = context.getImageData(0, 0, 120, 120).data;
-        const values = [];
-        for (let at = 0; at < pixels.length; at += 4) if (pixels[at + 3] >= 250) values.push(luminance(pixels[at], pixels[at + 1], pixels[at + 2]));
-        const piece = values.sort((a, b) => a - b)[Math.floor(values.length / 2)];
-        result[set + type] = Number(((Math.max(piece, square) + .05) / (Math.min(piece, square) + .05)).toFixed(2));
+        for (const type of 'kqrbnp') {
+          const image = document.querySelector('#board [data-piece="b' + type + '"] img');
+          await image.decode();
+          context.clearRect(0, 0, 120, 120);
+          context.drawImage(image, 0, 0, 120, 120);
+          const pixels = context.getImageData(0, 0, 120, 120).data;
+          const values = [];
+          for (let at = 0; at < pixels.length; at += 4) if (pixels[at + 3] >= 250) values.push(luminance(pixels[at], pixels[at + 1], pixels[at + 2]));
+          const piece = values.sort((a, b) => a - b)[Math.floor(values.length / 2)];
+          ratios[type] = contrast(piece);
+        }
+        return { colors, ratios, dotContrast, coordinateContrast };
+      });
+      palettes[set] = colors;
+      t.diagnostic(theme + ' ' + set + ': ' + JSON.stringify(ratios));
+      assert.deepEqual(Object.entries(ratios).filter(([, ratio]) => ratio < 3), [], theme + ' ' + set);
+      if (set === 'wood') {
+        assert.ok(dotContrast >= 3 && coordinateContrast >= 4.5, theme + ' wood dot ' + dotContrast + ', coordinates ' + coordinateContrast);
+        t.diagnostic(theme + ' wood dark square: legal dot ' + dotContrast + ':1, coordinates ' + coordinateContrast + ':1');
       }
-      return result;
-    });
-    t.diagnostic(theme + ': ' + JSON.stringify(ratios));
-    assert.deepEqual(Object.entries(ratios).filter(([, ratio]) => ratio < 3), [], theme);
+    }
+    assert.deepEqual(palettes.deco, palettes.classic);
+    for (const index of [0, 1]) assert.notEqual(palettes.wood[index], palettes.classic[index]);
     await context.close();
   }
 });

@@ -559,14 +559,21 @@ test('en passant and capture-promotion show the taken piece on the board score s
   await page.locator('#board [data-square="h8"]').tap();
   await action('Queen').tap();
   await checkPieces(liveMove, 'classic');
+  const fills = selectors => Promise.all(selectors.map(selector =>
+    page.locator(selector).first().evaluate(cell => getComputedStyle(cell).backgroundColor)));
+  const liveSquares = ['#board .square:not(.dark):not(.last):not(.checked)', '#board .dark:not(.last):not(.checked)'];
+  const woodFills = {};
   await page.locator('#game-options').click();
   await page.getByLabel('Piece set').selectOption('wood');
   await page.locator('#close-dialog').click();
   await checkPieces(liveMove, 'wood');
+  woodFills.light = await fills(liveSquares);
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.reload();
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
   await checkPieces(liveMove, 'wood');
+  woodFills.dark = await fills(liveSquares);
+  assert.notDeepEqual(woodFills.dark, woodFills.light);
   await page.locator('#game-options').click();
   await page.locator('#resign').click();
   await action('Resign game').click();
@@ -577,6 +584,10 @@ test('en passant and capture-promotion show the taken piece on the board score s
     await page.emulateMedia({ colorScheme });
     await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, colorScheme);
     await checkPieces(reviewMove, 'wood');
+    assert.deepEqual(await fills(['.pc-light-square:not(.pc-last-move)', '.pc-dark-square:not(.pc-last-move)']), woodFills[colorScheme]);
+    const [highlight] = await fills(['.pc-replay-board .pc-last-move']);
+    const [red, green, blue] = highlight.match(/\d+/g).map(Number);
+    assert.ok(green > red && green > blue, 'wood highlights the recorded move in sage green');
     assert.equal(await reviewMove(8, 'White', 'gxh8=Q').locator('.pc-move-rating').count(), 1);
   }
   assert.deepEqual(errors, []);

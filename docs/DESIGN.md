@@ -1,8 +1,8 @@
 # Offline Chess on Android
 
-On a phone, the turn and move number sit above the board so a player can check whose move it is before choosing a square. The two player strips share a frame with the board. In landscape, the move number, controls and score sheet sit alongside it. Blue-gray squares keep the silhouettes and carved pieces legible. The last move uses amber, legal destinations use cobalt and check uses vermilion.
+On a phone, the turn and move number sit above the board so a player can check whose move it is before choosing a square. The two player strips share a frame with the board. In landscape, the move number, controls and score sheet sit alongside it. Classic and Art Deco use blue-gray squares with an amber highlight for the last move. Carved wood uses maple and taupe squares with a sage-green highlight. Legal destinations use cobalt and check uses vermilion.
 
-The dark theme keeps the same identity at night: a near-black navy page (`#0b121c`), navy surfaces, a brighter cobalt for primary actions and the same warm orange accent. The board stays the brightest surface, with mid-toned blue squares so black pieces stand clear of them. Every colour that changes is a token in `src/style.css`; the light values are the ones 1.3.0 shipped.
+At night, the page uses near-black navy (`#0b121c`), navy surfaces, a brighter cobalt for primary actions and the same warm orange accent. Both board palettes use mid-toned squares so black pieces stand clear of them. The palette values live in `src/style.css`.
 
 While castling is legal, the king's square carries a small ring; with the king chosen, each castling square wears a ring around its dot.
 

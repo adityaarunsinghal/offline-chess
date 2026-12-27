@@ -58,9 +58,11 @@ function escapeHtml(value) {
 }
 const colorName = color => color === 'w' ? 'White' : 'Black';
 const otherColor = color => color === 'w' ? 'b' : 'w';
-let pieceStyle = readPreference(pieceSet);
+const pageStyle = document.documentElement.dataset;
+pageStyle.pieceSet = readPreference(pieceSet);
 function pieceUrl(color, type) {
   const base = import.meta.env.BASE_URL + 'pieces/';
+  const pieceStyle = pageStyle.pieceSet;
   if (pieceStyle === 'wood') return base + color + type + '.webp';
   return base + pieceStyle + '/' + color + type + '.svg';
 }
@@ -257,6 +259,7 @@ function setSelection(square) {
 const castleSide = move => move.flags.includes('k') ? 'kingside' : move.flags.includes('q') ? 'queenside' : '';
 
 function drawBoard(shown = position, lastMove = game?.moves.at(-1)) {
+  const pieceStyle = pageStyle.pieceSet;
   const changedPieces = [];
   const reusable = new Map();
   const lastFrom = lastMove?.slice(0, 2);
@@ -722,10 +725,10 @@ function gameOptions() {
     <button id="flip-board" class="button">${icon('flip')} Flip board</button>
     ${active ? '<button id="resign" class="button danger-link">' + icon('flag') + ' Resign game</button>' : ''}
     </div>`);
-  el('piece-style').value = pieceStyle;
+  el('piece-style').value = pageStyle.pieceSet;
   el('piece-style').onchange = event => {
-    pieceStyle = event.target.value;
-    rememberChoice(pieceSet, pieceStyle);
+    pageStyle.pieceSet = event.target.value;
+    rememberChoice(pieceSet, pageStyle.pieceSet);
     drawBoard();
     renderSeats();
     renderMoves();

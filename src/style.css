@@ -149,6 +149,22 @@
   --backdrop: #04080ecc;
   --backdrop-soft: #04080e73;
 }
+:root[data-piece-set="wood"] {
+  --board-light: #e7d4b5;
+  --board-dark: #ae927a;
+  --last-light: #cddca5;
+  --last-dark: #a4b878;
+  --legal: var(--board-ring);
+}
+:root[data-piece-set="wood"][data-theme="dark"] {
+  --board-light: #ccbaa1;
+  --board-dark: #99826d;
+  --last-light: #b6c68e;
+  --last-dark: #93a66e;
+}
+:root[data-piece-set="wood"] :is(.square img, .pc-replay-piece, .pc-motion-ghost) {
+  filter: drop-shadow(0 0 1px #38291e) drop-shadow(0 .5px .4px #38291e99);
+}
 * { box-sizing: border-box; }
 body { margin: 0; }
 [hidden] { display: none !important; }

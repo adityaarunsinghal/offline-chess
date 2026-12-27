@@ -11,7 +11,7 @@ const reasons = {
 const colorNames = { w: 'White', b: 'Black' };
 // The board's own colors, by their names in style.css, so the sequence follows the theme:
 // last move, check, selection and its ring. The loss fades toward the board's ink.
-const AMBER = { light: 'var(--last-light)', dark: 'var(--last-dark)' };
+const LAST_MOVE = { light: 'var(--last-light)', dark: 'var(--last-dark)' };
 const VERMILION = 'var(--check)';
 const SELECTED = 'var(--selected)';
 const RING = 'var(--board-ring)';
@@ -153,15 +153,15 @@ function animateResult(board, record, unit, lead, animations) {
   let beats;
 
   if (record.result === 'win') {
-    // Amber spreads from the mated king in square rings and your pieces rise as it passes.
+    // The last-move highlight spreads from the mated king as your pieces rise.
     const step = .26;
     let reach = 0;
     cells.forEach((cell, i) => {
       const ring = rings(i, botKing);
       reach = Math.max(reach, ring);
       if (!ring) return;
-      const amber = cell.classList.contains('dark') ? AMBER.dark : AMBER.light;
-      play(cell, { backgroundColor: [resting[i], amber, resting[i]], offset: [0, .3, 1] }, ring * step, 1.3);
+      const highlight = cell.classList.contains('dark') ? LAST_MOVE.dark : LAST_MOVE.light;
+      play(cell, { backgroundColor: [resting[i], highlight, resting[i]], offset: [0, .3, 1] }, ring * step, 1.3);
       if (cell.dataset.piece?.[0] === record.playerColor) {
         play(cell.querySelector('img'), [
           { transform: 'translateY(0)', easing: 'ease-out' },

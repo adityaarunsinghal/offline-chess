@@ -254,6 +254,24 @@ async function assertFits(page) {
     'modal leaves the screen: ' + layout.box);
 }
 
+test('a win on a wood board uses its last-move highlight and returns the squares to their resting colors', async t => {
+  const page = await openPage(t);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.locator('#game-options').tap();
+  await page.getByLabel('Piece set', { exact: true }).selectOption('wood');
+  await page.locator('#close-dialog').tap();
+  await importBackup(page, { active: unfinished(casual, scholarsMate, 192), games: [] });
+  await page.getByRole('heading', { name: 'Your move' }).waitFor();
+  const resting = (await look(page, 'e4')).color;
+  await move(page, 'h5', 'f7');
+  await page.locator('#board[data-game-end="win"]').waitFor();
+  await scrub(page, .55);
+  const wave = (await look(page, 'e4')).color;
+  assert.ok(resting[0] > resting[1] && wave[1] > wave[0], 'the maple square turns sage during the win');
+  await scrub(page, .995);
+  assert.deepEqual((await look(page, 'e4')).color, resting);
+});
+
 test('a win spreads amber from the mated king, then opens a small labelled modal that matches the saved record', async t => {
   const page = await openPage(t);
   await importBackup(page, { active: unfinished(casual, scholarsMate, 192), games: archive(2, casual) });
