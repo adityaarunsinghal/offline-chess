@@ -14,6 +14,7 @@ import { renderQualitySummary } from './quality-view.js';
 import { renderTrendPreview, renderTrends } from './trends.js';
 import { animateMove, stopBoardMotion, trackBoardEffect } from './motion.js';
 import { createGameEnd } from './game-end.js';
+import { enableBoardFullscreen } from './board-fullscreen.js';
 import { capturedPieceFigure, pieceNames } from './pieces.js';
 import { choosePromotion } from './promotion.js';
 import { aboutDocuments, renderAbout, renderAboutDocument } from './about.js';
@@ -42,6 +43,8 @@ const iconPaths = {
   undo: '<path d="m8 4-5 5 5 5m-5-5h11a6 6 0 0 1 0 12h-3"/>',
   gear: '<path d="m9.5 3-.6 2.3-2 .9-2-.8-2 3.4 1.8 1.6-.2 2.3-1.4 1.7 2 3.5 2.2-.7 1.9 1 .4 2.2h4.7l.5-2.2 2-1 2.1.7 2-3.5-1.6-1.7-.1-2.3 1.7-1.6-2-3.4-2.2.8-1.9-.9-.6-2.3z"/><circle cx="12" cy="11.7" r="3.3"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  expand: '<path d="M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5"/>',
+  collapse: '<path d="M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5"/>',
   flip: '<path d="M4 8h15m-4-4 4 4-4 4M20 16H5m4 4-4-4 4-4"/>',
   flag: '<path d="M5 21V4c4-4 8 3 14-1v11c-6 4-10-3-14 1"/>',
   settings: '<path d="M4 8h5m5 0h6M4 16h9m5 0h2"/><circle cx="11.5" cy="8" r="2.5"/><circle cx="15.5" cy="16" r="2.5"/>',
@@ -213,8 +216,12 @@ function route() { return location.hash === '#stats' ? 'stats' : 'board'; }
 // Board and Stats are two views of one place. Switching replaces the history entry, so a
 // single Back leaves the app however many times the tabs were used.
 function showRoute(name) {
-  if (location.hash !== '#' + name) location.replace('#' + name);
-  else window.scrollTo(0, 0);
+  const navigate = () => {
+    if (location.hash !== '#' + name) location.replace('#' + name);
+    else window.scrollTo(0, 0);
+  };
+  if (name === 'stats') fullscreenBoard.navigate(navigate);
+  else navigate();
 }
 
 // The stored side reaches image addresses and class names, so only 'w' or 'b' leaves here.
@@ -331,7 +338,7 @@ function renderSeat(id, color, rating) {
   seat.dataset.side = color;
   if (!seat.firstElementChild) {
     seat.innerHTML = '<span class="token"><img alt=""></span><span class="identity"><strong></strong>'
-      + '<span class="seat-sub"></span></span><span class="side-name"></span>';
+      + '<span class="seat-sub"></span></span><span class="seat-side"><span class="side-name"></span></span>';
   }
   const image = seat.querySelector('img');
   const url = pieceUrl(color, you ? 'k' : 'n');
@@ -339,6 +346,9 @@ function renderSeat(id, color, rating) {
   seat.querySelector('strong').textContent = title;
   seat.querySelector('.seat-sub').textContent = sub;
   seat.querySelector('.side-name').textContent = colorName(color);
+  const side = seat.querySelector('.seat-side');
+  const expand = el('board-fullscreen');
+  if (you && expand.parentElement !== side) side.append(expand);
 }
 
 function renderSeats() {
@@ -520,6 +530,7 @@ async function considerBot() {
     // Short enough to sit beside the retry button on a narrow phone.
     botError = error.name === 'EngineUnavailableError' ? 'Your opponent didn’t respond.' : 'Your position is saved.';
     renderStatus();
+    fullscreenBoard.leave(el('retry-bot'));
   } finally {
     token.abort();
     if (botToken === token) botToken = null;
@@ -1112,6 +1123,9 @@ for (const link of document.querySelectorAll('a[href^="#"]')) {
   });
 }
 el('app-menu').innerHTML = icon('gear');
+el('board-fullscreen').innerHTML = icon('expand');
+el('exit-fullscreen').innerHTML = icon('collapse');
+const fullscreenBoard = enableBoardFullscreen(board, el('play'), dialog, el('board-fullscreen'), el('exit-fullscreen'));
 el('close-dialog').innerHTML = icon('close');
 el('new-game').innerHTML = icon('plus') + ' New game';
 el('undo-turn').innerHTML = icon('undo') + ' Undo';

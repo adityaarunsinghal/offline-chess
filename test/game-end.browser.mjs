@@ -254,6 +254,31 @@ async function assertFits(page) {
     'modal leaves the screen: ' + layout.box);
 }
 
+test('a fullscreen checkmate opens the result and Review game returns to the regular Stats view', async t => {
+  const page = await openPage(t, { speed: '0' });
+  await page.evaluate(() => Object.defineProperty(Element.prototype, 'requestFullscreen', { value: undefined }));
+  await importBackup(page, { active: unfinished(casual, scholarsMate, 192), games: [] });
+  const cdp = await page.context().newCDPSession(page);
+  const before = await cdp.send('Page.getNavigationHistory');
+  await page.getByRole('button', { name: 'Fullscreen board', exact: true }).tap();
+  await move(page, 'h5', 'f7');
+  await page.getByRole('dialog').getByRole('heading', { name: 'You won' }).waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.classList.contains('board-only')), true);
+  await page.getByRole('button', { name: 'Review game' }).tap();
+  await page.getByRole('dialog').getByRole('heading', { name: 'Game review' }).waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.classList.contains('board-only')), false);
+  assert.equal(await page.locator('#stats').isVisible(), true);
+  const after = await cdp.send('Page.getNavigationHistory');
+  assert.equal(after.currentIndex, before.currentIndex + 1, 'Stats replaces the fallback entry');
+  assert.equal(after.currentIndex, after.entries.length - 1, 'there is no stale fullscreen entry in Forward history');
+  await page.evaluate(() => history.back());
+  await page.locator('#board-fullscreen').waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.classList.contains('board-only')), false);
+  await page.evaluate(() => history.forward());
+  await page.locator('#stats').waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.classList.contains('board-only')), false);
+});
+
 test('a win on a wood board uses its last-move highlight and returns the squares to their resting colors', async t => {
   const page = await openPage(t);
   await page.emulateMedia({ colorScheme: 'dark' });

@@ -182,6 +182,21 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 412, height: 915 }
   });
 }
 
+test('a promotion in fullscreen stays on its square and returns to the board after the choice', async t => {
+  const page = await openGame(t, takesH8, { viewport: { width: 740, height: 360 }, speed: '0' });
+  await page.getByRole('button', { name: 'Fullscreen board', exact: true }).tap();
+  await page.waitForFunction(() => document.fullscreenElement === document.documentElement);
+  await page.locator('#board [data-square="g7"]').tap();
+  await page.locator('#board [data-square="h8"]').tap();
+  const chooser = page.getByRole('dialog');
+  assert.deepEqual(await chooser.boundingBox(), await page.locator('#board').boundingBox());
+  assert.equal(await chooser.getByRole('button', { name: 'Knight' }).isVisible(), true);
+  await chooser.getByRole('button', { name: 'Knight' }).tap();
+  await chooser.waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('#board [data-square="h8"]').getAttribute('data-piece'), 'wn');
+  assert.equal(await page.evaluate(() => document.documentElement.classList.contains('board-only')), true);
+});
+
 test('a tap on the quietened board or beside it cancels like Escape and Android Back, and the pawn has not moved', async t => {
   const page = await openGame(t, takesF8);
   const state = () => page.evaluate(() => ({

@@ -1,0 +1,1 @@
+Tap the fullscreen icon beside the player color to play with just the chessboard. Turn your phone to play in portrait or landscape. Use Android Back or Escape to return to the same game.

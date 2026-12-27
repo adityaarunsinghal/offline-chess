@@ -88,7 +88,7 @@ public final class MainActivity extends Activity {
         + "if (!d) return false;"
         + "if (d.dispatchEvent(new Event('cancel',{cancelable:true}))) d.close();"
         + "return true; })()";
-    // Reports whenever a dialog opens or closes, so Back is only intercepted while one is open.
+    // Report open dialogs to the Activity before a predictive Back gesture starts.
     private static final String WATCH_DIALOGS = "(() => { if (window.__offlineChessBack) return;"
         + "window.__offlineChessBack = true; let last;"
         + "const report = () => { const open = Boolean(document.querySelector('dialog[open]'));"
@@ -99,6 +99,7 @@ public final class MainActivity extends Activity {
     private final SystemBarBackdrop backdrop = new SystemBarBackdrop();
     private boolean darkPage;
     private boolean dialogOpen;
+    private boolean immersiveBoard;
     private volatile boolean foreground;
     private BackCallback backCallback;
     private WebView board;
@@ -163,6 +164,7 @@ public final class MainActivity extends Activity {
             @Override
             public void onPageStarted(WebView view, String url, Bitmap icon) {
                 dialogOpen = false;
+                if (immersiveBoard) setBoardImmersive(false);
                 interceptBackWhenNeeded();
             }
             @Override
@@ -220,14 +222,49 @@ public final class MainActivity extends Activity {
     // insets go on to the WebView as zero, so one that maps them to CSS safe areas adds nothing.
     private WindowInsets fitSystemBars(View frame, WindowInsets insets) {
         int bars = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
-        Insets edge = insets.getInsets(bars);
+        // Transient bars overlay the fullscreen board. A cutout or desktop caption still takes space.
+        Insets edge = insets.getInsets(immersiveBoard
+            ? WindowInsets.Type.displayCutout() | WindowInsets.Type.captionBar() : bars);
         Insets keyboard = insets.getInsets(WindowInsets.Type.ime());
         frame.setPadding(edge.left, edge.top, edge.right, Math.max(edge.bottom, keyboard.bottom));
-        backdrop.setStatusBarHeight(edge.top);
+        backdrop.setStatusBarHeight(immersiveBoard ? 0 : edge.top);
         return new WindowInsets.Builder(insets)
             .setInsets(bars | WindowInsets.Type.ime(), Insets.NONE)
             .setDisplayCutout(null)
             .build();
+    }
+
+    private void setBoardImmersive(boolean enabled) {
+        if (board == null || isDestroyed()) return;
+        immersiveBoard = enabled;
+        Window window = getWindow();
+        View decor = window.getDecorView();
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController controller = window.getInsetsController();
+            if (controller != null) {
+                int bars = WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars();
+                if (enabled) {
+                    controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                    controller.hide(bars);
+                } else {
+                    controller.show(bars);
+                    controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_DEFAULT);
+                }
+            }
+        } else {
+            int hide = View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+            int flags = decor.getSystemUiVisibility();
+            decor.setSystemUiVisibility(enabled ? flags | hide : flags & ~hide);
+        }
+        decor.requestApplyInsets();
+        interceptBackWhenNeeded();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && immersiveBoard) setBoardImmersive(true);
     }
 
     // The status bar area takes the header colour with light icons. The navigation bar area takes
@@ -357,6 +394,11 @@ public final class MainActivity extends Activity {
 
     /** What the page can ask of the Activity, as window.PocketChessAndroid. */
     private final class PageBridge {
+        @JavascriptInterface
+        public void setImmersive(boolean enabled) {
+            runOnUiThread(() -> setBoardImmersive(enabled));
+        }
+
         @JavascriptInterface
         public boolean isForeground() {
             return foreground;
@@ -528,12 +570,15 @@ public final class MainActivity extends Activity {
         dismissOrLeave();
     }
 
-    // Back closes an open dialog first and leaves the app otherwise.
+    // Back closes a dialog, then leaves board-only mode, then follows the ordinary page history.
     private void dismissOrLeave() {
         if (board == null || isDestroyed()) return;
         board.evaluateJavascript(DISMISS_DIALOG, handled -> {
-            if ("true".equals(handled)) return;
-            if (board.canGoBack()) board.goBack();
+            if ("true".equals(handled) || isDestroyed()) return;
+            if (immersiveBoard) {
+                setBoardImmersive(false);
+                board.evaluateJavascript("window.dispatchEvent(new Event('pocketchess-exit-immersive'))", null);
+            } else if (board.canGoBack()) board.goBack();
             else super.onBackPressed();
         });
     }
@@ -542,7 +587,7 @@ public final class MainActivity extends Activity {
     // registered while the page has something to go back from, so the rest of the time the
     // system handles Back itself and can preview leaving the app.
     private void interceptBackWhenNeeded() {
-        if (backCallback != null && !isDestroyed()) backCallback.intercept(dialogOpen || board.canGoBack());
+        if (backCallback != null && !isDestroyed()) backCallback.intercept(dialogOpen || immersiveBoard || board.canGoBack());
     }
 
     /** Android 13 and later. Kept in its own class so earlier releases never load these types. */

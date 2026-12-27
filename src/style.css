@@ -309,9 +309,14 @@ main {
 .seat strong { font: 700 1.48rem/1 var(--display); }
 .seat .seat-sub { color: var(--seat-white-sub); font-size: .79rem; line-height: 1.25; }
 .seat[data-side="b"] .seat-sub { color: #bdccd9; }
-.side-name {
+.seat-side {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   flex: none;
   margin-left: auto;
+}
+.side-name {
   font-size: .72rem;
   font-weight: 700;
   letter-spacing: .06em;
@@ -720,7 +725,8 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
     margin-inline: auto;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 8px clamp(16px, 3vw, 37px);
-    --table-width: min(100%, max(182px, calc(var(--board-viewport-height) - 120px)));
+    /* The two stacked player strips include a 44px fullscreen target beside your color. */
+    --table-width: min(100%, max(182px, calc(var(--board-viewport-height) - 134px)));
   }
   .table { justify-self: center; }
   .seat { min-height: 30px; padding: 2px 8px 2px 4px; gap: 6px; }
@@ -772,7 +778,7 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
   #top-seat { grid-row: 1; }
   #bottom-seat { grid-row: 2; align-content: flex-end; }
   .seat .identity { flex: 1 1 0; }
-  .side-name { flex-basis: 100%; margin-left: 0; }
+  .seat-side { flex-basis: 100%; margin-left: 0; }
 }
 
 /* A system that forces its own palette would paint every square one color and lose the

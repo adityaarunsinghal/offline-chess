@@ -16,6 +16,7 @@ Open the downloaded APK and tap **Install**. If Android asks, allow installation
 
 ## Play and review
 
+- Tap the fullscreen icon beside your color to play with just the board, then tap the empty margin, tap the board with two fingers, press Escape, or use Android Back to return.
 - Tap a piece, then a highlighted square to move. **New game** remembers your opponent and side. Choose **Random** once to draw a fresh color each game.
 - Club and Expert can play several openings from either side. Try `1. e4` to face the Open Game, Sicilian, French or Caro-Kann.
 - When a move captures a piece, the score sheet shows that piece beside the move. Game review shows it too.
