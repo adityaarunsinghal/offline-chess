@@ -8,9 +8,14 @@ export function enableBoardFullscreen(board, play, dialog, expand, collapse) {
   let afterBack;
   let scrollX, scrollY;
   let twoFingerTap;
+  let interaction = 0, interactionAtExit;
+  for (const type of ['pointerdown', 'keydown', 'wheel', 'touchmove']) {
+    window.addEventListener(type, () => { interaction++; }, { capture: true, passive: true });
+  }
 
   function leave(focusTarget = expand, removeEntry = true) {
     if (!active) return false;
+    interactionAtExit = interaction;
     active = false;
     twoFingerTap = null;
     root.classList.remove('board-only');
@@ -33,6 +38,7 @@ export function enableBoardFullscreen(board, play, dialog, expand, collapse) {
     active = true;
     scrollX = window.scrollX;
     scrollY = window.scrollY;
+    document.getElementById('notice').hidden = true;
     root.classList.add('board-only');
     collapse.hidden = false;
     board.querySelector('[tabindex="0"]')?.focus({ preventScroll: true });
@@ -75,10 +81,15 @@ export function enableBoardFullscreen(board, play, dialog, expand, collapse) {
     focusAfterBack = null;
     const navigate = afterBack;
     afterBack = null;
+    const exitInteraction = interactionAtExit;
     if (navigate) navigate();
     else if (target) requestAnimationFrame(() => {
-      // Chromium clears focus after popstate. Preserve a dialog or another control the player has already reached.
-      if (!active && !dialog.open && !target.hidden && document.activeElement === document.body) target.focus({ preventScroll: true });
+      // Chromium can restore another entry's scroll position and clear focus after popstate.
+      // Restore our exit only if the player has neither interacted nor focused another control since then.
+      const focused = document.activeElement;
+      if (active || dialog.open || target.hidden || interaction !== exitInteraction || (focused !== document.body && focused !== target)) return;
+      window.scrollTo(scrollX, scrollY);
+      if (focused === document.body) target.focus({ preventScroll: true });
     });
   }
   window.addEventListener('popstate', restoreHistoryEntry);

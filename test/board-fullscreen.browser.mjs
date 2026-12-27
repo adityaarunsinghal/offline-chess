@@ -12,7 +12,7 @@ before(async () => {
 after(async () => { await browser?.close(); await server?.close(); });
 
 async function openBoard(t, viewport, platform) {
-  const page = await browser.newPage({ viewport, hasTouch: true, isMobile: true, reducedMotion: 'reduce', serviceWorkers: 'block' });
+  const page = await browser.newPage({ viewport, hasTouch: true, isMobile: true, deviceScaleFactor: 2, reducedMotion: 'reduce', serviceWorkers: 'block' });
   t.after(() => page.close());
   page.setDefaultTimeout(5000);
   await page.addInitScript(platform => {
@@ -27,7 +27,7 @@ async function openBoard(t, viewport, platform) {
       window.PocketChessAndroid = { setImmersive: on => window.immersiveCalls.push(on) };
     }
   }, platform);
-  await page.goto(server.resolvedUrls.local[0]);
+  await page.goto(server.resolvedUrls.local[0] + '#board');
   await page.getByRole('button', { name: 'Fullscreen board', exact: true }).waitFor();
   return page;
 }
@@ -140,6 +140,20 @@ test('browser Back dismisses the fallback after a reload and Forward restores it
   assert.equal(await page.evaluate(() => history.length), length + 1);
 });
 
+test('Escape and browser Back restore the scrolled board after fallback history traversal', async t => {
+  const page = await openBoard(t, { width: 320, height: 510 }, 'unsupported');
+  await expand(page).scrollIntoViewIfNeeded();
+  await page.evaluate(() => window.scrollTo(0, 150));
+  const board = page.locator('#board'), resting = await board.boundingBox();
+  for (const dismiss of [() => page.keyboard.press('Escape'), () => page.evaluate(() => history.back())]) {
+    await expand(page).tap();
+    await dismiss();
+    await checkFocusAfterBack(page, expand(page));
+    assert.equal(await page.evaluate(() => window.scrollY), 150);
+    assert.equal((await board.boundingBox()).y, resting.y);
+  }
+});
+
 test('a genuine storage warning remains above the entire fullscreen board and a bot failure reveals Retry', async t => {
   const page = await openBoard(t, { width: 740, height: 360 }, 'no-storage');
   const warning = page.getByRole('alert').filter({ hasText: 'Device storage is unavailable' });
@@ -158,4 +172,38 @@ test('a genuine storage warning remains above the entire fullscreen board and a 
   await page.unroute('**/engine/search.js');
   await retry.tap();
   await waitForHalfMoves(page, 2);
+});
+
+test('an import notice clears on fullscreen entry and a new notice leaves all 64 squares tappable', async t => {
+  const page = await openBoard(t, { width: 740, height: 360 }, 'android');
+  await page.locator('#stats-tab').tap();
+  await page.getByRole('heading', { name: 'Your record' }).waitFor();
+  await page.locator('#backup-file').setInputFiles({
+    name: 'black-game.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({
+      format: 'pocket-chess', version: 1, games: [],
+      active: { id: 'black-game', playerColor: 'b', level: { id: 'casual', name: 'Casual', rating: 850 },
+        moves: ['e2e4'], startedAt: Date.now() - 60_000 },
+    })),
+  });
+  await page.getByRole('dialog').getByRole('button', { name: 'Import backup', exact: true }).tap();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  await page.locator('#board-tab').tap();
+  const notice = page.locator('#notice');
+  assert.equal(await notice.textContent(), 'Backup imported.');
+  assert.equal(await notice.isVisible(), true);
+  await expand(page).tap();
+  assert.equal(await notice.isVisible(), false);
+  const blockedSquares = () => page.locator('#board [data-square]').evaluateAll(cells => cells.filter(cell => {
+    const box = cell.getBoundingClientRect();
+    return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest('[data-square]') !== cell;
+  }).map(cell => cell.dataset.square));
+  assert.deepEqual(await blockedSquares(), []);
+  // Exercise the same status surface when new information arrives while the board is already fullscreen.
+  await notice.evaluate(node => { node.textContent = 'Your position is saved.'; node.hidden = false; });
+  const banner = await notice.boundingBox(), board = await page.locator('#board').boundingBox();
+  assert.ok(banner.y >= board.y + board.height - 1 && banner.y + banner.height <= 361);
+  assert.deepEqual(await blockedSquares(), []);
+  await square(page, 'e7').tap();
+  assert.equal(await square(page, 'e7').getAttribute('aria-pressed'), 'true');
 });

@@ -29,6 +29,13 @@
   margin: 0;
   padding: 0;
 }
+.board-only .notice {
+  position: static;
+  transform: none;
+  flex: none;
+  align-self: center;
+  max-width: min(100%, 440px);
+}
 .board-only #play {
   position: relative;
   height: 100%;
@@ -70,4 +77,8 @@
 #exit-fullscreen:not(:focus-visible) { clip-path: inset(50%); }
 @media (orientation: landscape) and (max-height: 535px) and (min-width: 540px) {
   #board-fullscreen { margin-block: -2px; }
+}
+/* A short screen with stacked seats needs the full board height for four 48px promotion choices. */
+@media (orientation: landscape) and (max-height: 535px) and (min-width: 540px) and (max-width: 699px) {
+  #board-fullscreen { height: 30px; }
 }

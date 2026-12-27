@@ -473,6 +473,7 @@ main {
 .notice {
   position: fixed;
   z-index: 5;
+  pointer-events: none;
   inset: auto auto max(16px, env(safe-area-inset-bottom)) 50%;
   transform: translateX(-50%);
   width: max-content;
@@ -725,8 +726,7 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
     margin-inline: auto;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 8px clamp(16px, 3vw, 37px);
-    /* The two stacked player strips include a 44px fullscreen target beside your color. */
-    --table-width: min(100%, max(182px, calc(var(--board-viewport-height) - 134px)));
+    --table-width: min(100%, max(182px, calc(var(--board-viewport-height) - 120px)));
   }
   .table { justify-self: center; }
   .seat { min-height: 30px; padding: 2px 8px 2px 4px; gap: 6px; }
