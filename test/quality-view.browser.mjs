@@ -332,7 +332,8 @@ test('Black can replay a missed checkmate from the last ply and return to the re
     assert.deepEqual(await movingPath(), [path], 'each replay must start on its own original square');
     await assertPosition(board, [...prefix, san]);
   }
-  await button('First miss').click();
+  assert.equal(await button('Next miss').isDisabled(), true);
+  await button('Black, move 2, Nc6').click();
   await assertPosition(board, [...prefix, 'Nc6']);
   assert.equal(await page.locator('.pc-replay-caption strong').textContent(), '2… Nc6');
   assert.equal(await engine.getAttribute('aria-pressed'), 'false');

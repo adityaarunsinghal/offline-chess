@@ -345,14 +345,13 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
     pair.append(step);
   });
   let missPlies = [];
+  const nextMissPly = () => missPlies.find(ply => ply > current);
   const nextMiss = button('pc-miss-control', 'Next miss', () => {
-    // After the last miss, start again from the first one.
-    if (missPlies.length) seek(missPlies.find(ply => ply > current) ?? missPlies[0], true);
+    const ply = nextMissPly();
+    if (ply !== undefined) seek(ply, true);
   });
-  function updateMissLabel() {
-    const wraps = missPlies.length > 0 && current >= missPlies[missPlies.length - 1];
-    const label = wraps ? 'First miss' : 'Next miss';
-    if (nextMiss.textContent !== label) nextMiss.textContent = label;
+  function updateNextMiss() {
+    setDisabledStates([nextMiss], [nextMissPly() === undefined], board);
   }
   function updateRatings() {
     missPlies = [];
@@ -365,8 +364,7 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
       mark.textContent = ratingLabels[rating];
       step.setAttribute('aria-describedby', (capture ? capture.id + ' ' : '') + ratingIds + rating);
     }
-    updateMissLabel();
-    setDisabledStates([nextMiss], [!missPlies.length], board);
+    updateNextMiss();
   }
 
   const reviewBar = element('div', 'pc-review-bar');
@@ -589,7 +587,7 @@ export function renderReplay(container, record, pieceUrl = classicPiece, quality
     }
     moveButtons[current - 1]?.removeAttribute('aria-current');
     current = ply;
-    updateMissLabel();
+    updateNextMiss();
     const move = moves[ply - 1];
     updateSelectedQuality();
     showPosition(move);

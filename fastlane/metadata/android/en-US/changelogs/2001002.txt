@@ -1,0 +1,1 @@
+Classic pawns are 10% smaller. In Game review, Next miss greys out when there are no more misses ahead. It becomes available again if you step back before a miss or if analysis finds another one ahead.
